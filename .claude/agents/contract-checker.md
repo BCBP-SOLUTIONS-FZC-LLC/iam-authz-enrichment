@@ -60,7 +60,7 @@ For the contract(s) the caller names (default: all of them):
    - whether `internal/adapter/outbound/orgmembership/client_test.go` covers each documented status;
    - whether `handlers_test.go` and `test/integration/sqs_glue_test.go` use the producer's current payload shape;
    - whether `test/e2e/fakeorg.go` matches the real I-8 / TAC-4 responses;
-   - whether `test/e2e/operator_test.go` covers every operator route a consumer has published (e.g. Billing's B-O1 to B-O17).
+   - whether `test/e2e/operator_test.go` covers every operator route a consumer has published (e.g. Billing's B-O1 to B-O18).
 
 ## Output
 

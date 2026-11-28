@@ -223,8 +223,8 @@ func TestOperator_PathDisabled_OperatorTokenDeniedAsBefore(t *testing.T) {
 	assert.Equal(t, domain.DenyMalformedIdentity, d.Reason)
 }
 
-// billingOperatorRoutes are Commercial Billing's operator routes B-O1..B-O15
-// (Billing LLD §5.3; BL-OQ-9). AuthZ admits the whole /api/v1/operator/
+// billingOperatorRoutes are Commercial Billing's operator routes B-O1..B-O18
+// (Billing LLD §5.3; BL-OQ-9, B-O16 BL-OQ-25, B-O17 BL-OQ-26, B-O18 BL-OQ-31). AuthZ admits the whole /api/v1/operator/
 // prefix, so no route list exists here: these tests pin that every Billing
 // path is admitted with the right tenant header and refused without the role.
 var billingOperatorRoutes = []struct {
@@ -246,6 +246,9 @@ var billingOperatorRoutes = []struct {
 	{"B-O13", "POST", "/api/v1/operator/billing/webhook-events/stripe/evt_1QabcDEF/replay", false},
 	{"B-O14", "POST", "/api/v1/operator/billing/provider-certifications", false},
 	{"B-O15", "POST", "/api/v1/operator/billing/provider-certifications/0193a8f0-1c2d-7e3f-9a4b-5c6d7e8f9a0d/revoke", false},
+	{"B-O16", "POST", "/api/v1/operator/tenants/" + targetTenant + "/invoices/0193a8f0-1c2d-7e3f-9a4b-5c6d7e8f9a0e/disposition", true},
+	{"B-O17", "POST", "/api/v1/operator/billing/provider-certifications/0193a8f0-1c2d-7e3f-9a4b-5c6d7e8f9a0d/review", false},
+	{"B-O18", "PUT", "/api/v1/operator/tenants/" + targetTenant + "/trial-addon-cap", true},
 }
 
 func TestOperator_BillingRoutes_AllowedWithRole(t *testing.T) {
@@ -286,6 +289,21 @@ func TestOperator_BillingTenantRoutes_MalformedTenantDenied(t *testing.T) {
 		assert.False(t, d.Allow, r.id)
 		assert.Equal(t, domain.DenyMalformedIdentity, d.Reason, r.id)
 	}
+}
+
+// BL-OQ-31 / B-O18: PUT /api/v1/operator/tenants/:id/trial-addon-cap gets the
+// path tenant and every platform-realm role, as Keycloak issues them.
+func TestOperator_TrialAddonCap_TenantAndAllRoles(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+
+	d := checker.Check(context.Background(),
+		operatorInput("PUT", "/api/v1/operator/tenants/"+targetTenant+"/trial-addon-cap",
+			"default-roles-bcbp-platform", "offline_access", "uma_authorization", domain.PlatformOperatorRole))
+	require.True(t, d.Allow, d.Reason)
+	assert.Equal(t, targetTenant, d.Headers[domain.HeaderTenantID])
+	assert.Equal(t, operatorSub, d.Headers[domain.HeaderUserID])
+	assert.Equal(t, "default-roles-bcbp-platform,offline_access,uma_authorization,platform_operator", d.Headers[domain.HeaderTenantRoles])
 }
 
 // A-10 (a) BL-OQ-26: all platform-realm roles are forwarded in x-tenant-roles so
