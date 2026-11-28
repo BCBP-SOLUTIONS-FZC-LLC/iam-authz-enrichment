@@ -126,8 +126,8 @@ func TestOperator_Denials(t *testing.T) {
 	}
 }
 
-// OP-G4 coverage for Commercial Billing's operator routes B-O1..B-O15 (Billing
-// LLD §5.3, BL-OQ-9), through the real binary. No route list exists in this
+// OP-G4 coverage for Commercial Billing's operator routes B-O1..B-O18 (Billing
+// LLD §5.3, BL-OQ-9; B-O16 BL-OQ-25, B-O17 BL-OQ-26, B-O18 BL-OQ-31), through the real binary. No route list exists in this
 // service: the whole /api/v1/operator/ prefix is admitted, so this pins that
 // each Billing path is allowed with the right x-tenant-id.
 func TestOperator_BillingRoutes(t *testing.T) {
@@ -151,6 +151,9 @@ func TestOperator_BillingRoutes(t *testing.T) {
 		{"B-O13", "POST", "/api/v1/operator/billing/webhook-events/stripe/evt_1QabcDEF/replay", false},
 		{"B-O14", "POST", "/api/v1/operator/billing/provider-certifications", false},
 		{"B-O15", "POST", "/api/v1/operator/billing/provider-certifications/" + runID + "/revoke", false},
+		{"B-O16", "POST", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/invoices/" + runID + "/disposition", true},
+		{"B-O17", "POST", "/api/v1/operator/billing/provider-certifications/" + runID + "/review", false},
+		{"B-O18", "PUT", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/trial-addon-cap", true},
 	}
 	for _, r := range routes {
 		t.Run(r.id, func(t *testing.T) {
