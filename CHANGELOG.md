@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Tests (2026-11-30 — Usage & Metering UM-O1..UM-O7 operator routes, UM-OQ-9, LLD rev 1.55)
+
+- **No code change.** Usage & Metering's operator routes UM-O1..UM-O7 (Usage & Metering LLD 0.2 §5.3; UM-O3..UM-O7 are new: reconciliation-run result, usage corrections, limit-sync, trial-usage report, sync-drift) are under the admitted `/api/v1/operator/` prefix. New unit (`usageMeteringOperatorRoutes`: allowed with `platform_operator`, denied `DENY_ROLE_INSUFFICIENT` without it, malformed path tenant denied) and e2e (`TestOperator_UsageMeteringRoutes`) route tables. UM-O1 and UM-O2 were listed in LLD §8.9.1 OP-G4 but had no test. OP-G4 now lists UM-O1..UM-O7.
+
 ### Tests (2026-11-28 — Billing B-O18 trial-addon-cap route, BL-OQ-31, LLD rev 1.54)
 
 - **No code change.** Billing's new operator route B-O18 `PUT /api/v1/operator/tenants/:id/trial-addon-cap` (trial token add-ons, Commercial HLD v0.69) is under the admitted `/api/v1/operator/` prefix. The unit (`billingOperatorRoutes`) and e2e (`TestOperator_BillingRoutes`) route tables now list B-O1..B-O18; B-O16 and B-O17 joined them from their own tests. New `TestOperator_TrialAddonCap_TenantAndAllRoles` pins `x-tenant-id` = the path tenant and every platform-realm role in `x-tenant-roles`. LLD §8.9.1 OP-G4 lists B-O18.

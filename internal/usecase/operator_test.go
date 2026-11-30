@@ -291,6 +291,64 @@ func TestOperator_BillingTenantRoutes_MalformedTenantDenied(t *testing.T) {
 	}
 }
 
+// usageMeteringOperatorRoutes are Commercial Usage & Metering's operator routes
+// UM-O1..UM-O7 (Usage & Metering LLD 0.2 §5.3; UM-OQ-9). UM-O1 and UM-O2 are in
+// the HLD §11.4 catalogue; UM-O3..UM-O7 were added by that LLD. Like Billing's,
+// they sit under the admitted /api/v1/operator/ prefix, so these tests pin the
+// tenant header and the role check rather than a route list.
+var usageMeteringOperatorRoutes = []struct {
+	id, method, path string
+	tenantInPath     bool
+}{
+	{"UM-O1", "GET", "/api/v1/operator/tenants/" + targetTenant + "/usage?month=2026-10", true},
+	{"UM-O2", "POST", "/api/v1/operator/usage/reconciliation-runs", false},
+	{"UM-O3", "GET", "/api/v1/operator/usage/reconciliation-runs/0193a8f0-1c2d-7e3f-9a4b-5c6d7e8f9a0b", false},
+	{"UM-O4", "POST", "/api/v1/operator/tenants/" + targetTenant + "/usage/corrections", true},
+	{"UM-O5", "POST", "/api/v1/operator/tenants/" + targetTenant + "/usage/limit-sync", true},
+	{"UM-O6", "GET", "/api/v1/operator/usage/reports/trial-usage?month=2026-10", false},
+	{"UM-O7", "GET", "/api/v1/operator/usage/sync-drift", false},
+}
+
+func TestOperator_UsageMeteringRoutes_AllowedWithRole(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+	for _, r := range usageMeteringOperatorRoutes {
+		d := checker.Check(context.Background(), operatorInput(r.method, r.path, domain.PlatformOperatorRole))
+		require.True(t, d.Allow, "%s %s %s: %s", r.id, r.method, r.path, d.Reason)
+		want := domain.NilTenantID
+		if r.tenantInPath {
+			want = targetTenant
+		}
+		assert.Equal(t, want, d.Headers[domain.HeaderTenantID], r.id)
+		assert.Equal(t, operatorSub, d.Headers[domain.HeaderUserID], r.id)
+		assert.Equal(t, domain.PlatformOperatorRole, d.Headers[domain.HeaderTenantRoles], r.id)
+	}
+}
+
+func TestOperator_UsageMeteringRoutes_DeniedWithoutRole(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+	for _, r := range usageMeteringOperatorRoutes {
+		d := checker.Check(context.Background(), operatorInput(r.method, r.path, "commercial_trial_manager"))
+		assert.False(t, d.Allow, r.id)
+		assert.Equal(t, domain.DenyRoleInsufficient, d.Reason, r.id)
+	}
+}
+
+func TestOperator_UsageMeteringTenantRoutes_MalformedTenantDenied(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+	for _, r := range usageMeteringOperatorRoutes {
+		if !r.tenantInPath {
+			continue
+		}
+		path := strings.Replace(r.path, targetTenant, "acme", 1)
+		d := checker.Check(context.Background(), operatorInput(r.method, path, domain.PlatformOperatorRole))
+		assert.False(t, d.Allow, r.id)
+		assert.Equal(t, domain.DenyMalformedIdentity, d.Reason, r.id)
+	}
+}
+
 // BL-OQ-31 / B-O18: PUT /api/v1/operator/tenants/:id/trial-addon-cap gets the
 // path tenant and every platform-realm role, as Keycloak issues them.
 func TestOperator_TrialAddonCap_TenantAndAllRoles(t *testing.T) {

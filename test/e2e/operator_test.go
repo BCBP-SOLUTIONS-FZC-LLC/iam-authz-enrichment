@@ -173,3 +173,39 @@ func TestOperator_BillingRoutes(t *testing.T) {
 		})
 	}
 }
+
+// OP-G4 coverage for Commercial Usage & Metering's operator routes UM-O1..UM-O7
+// (Usage & Metering LLD 0.2 §5.3, UM-OQ-9), through the real binary: each is
+// allowed with platform_operator and the right x-tenant-id, and refused without it.
+func TestOperator_UsageMeteringRoutes(t *testing.T) {
+	const runID = "0193a8f0-1c2d-7e3f-9a4b-5c6d7e8f9a0b"
+	routes := []struct {
+		id, method, path string
+		tenantInPath     bool
+	}{
+		{"UM-O1", "GET", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/usage?month=2026-10", true},
+		{"UM-O2", "POST", "/api/v1/operator/usage/reconciliation-runs", false},
+		{"UM-O3", "GET", "/api/v1/operator/usage/reconciliation-runs/" + runID, false},
+		{"UM-O4", "POST", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/usage/corrections", true},
+		{"UM-O5", "POST", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/usage/limit-sync", true},
+		{"UM-O6", "GET", "/api/v1/operator/usage/reports/trial-usage?month=2026-10", false},
+		{"UM-O7", "GET", "/api/v1/operator/usage/sync-drift", false},
+	}
+	for _, r := range routes {
+		t.Run(r.id, func(t *testing.T) {
+			resp := doCheck(t, buildOperatorRequest(t, r.method, r.path, "platform_operator"))
+			require.NotNil(t, resp.GetOkResponse(), "expected Allow, got %q", denyReason(resp))
+			want := "00000000-0000-0000-0000-000000000000"
+			if r.tenantInPath {
+				want = e2eOperatorTenant
+			}
+			h := headerMap(resp)
+			require.Equal(t, want, h["x-tenant-id"])
+			require.Equal(t, "platform_operator", h["x-tenant-roles"])
+
+			denied := doCheck(t, buildOperatorRequest(t, r.method, r.path))
+			require.Nil(t, denied.GetOkResponse())
+			require.Equal(t, "DENY_ROLE_INSUFFICIENT", denyReason(denied))
+		})
+	}
+}
