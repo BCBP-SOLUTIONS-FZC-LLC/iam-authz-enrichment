@@ -194,6 +194,29 @@ func TestOperator_AuthTime_NonZero_HeaderInjected(t *testing.T) {
 		"x-auth-time must be injected as RFC 3339 UTC for operator tokens with non-zero auth_time (AE-TND-F1)")
 }
 
+// OP-5 (LLD §8.9, AE-53): the operator path has no MFA-freshness gate. A stale
+// auth_time is allowed and forwarded; no I-14 call is made. If an owner-approved
+// window is added (LLD §8.9.2), this test must change with it.
+func TestOperator_StaleAuthTime_NotGated(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+
+	const staleAuthTime int64 = 1000000000 // years old
+	in := usecase.CheckInput{
+		Claims: usecase.Claims{
+			Subject:  operatorSub,
+			Issuer:   operatorIssuer,
+			Roles:    []string{domain.PlatformOperatorRole},
+			AuthTime: staleAuthTime,
+		},
+		Request: policy.RequestFacts{Method: "PATCH", Path: "/api/v1/operator/tenants/" + targetTenant + "/entitlement-overrides/x"},
+	}
+	d := checker.Check(context.Background(), in)
+
+	require.True(t, d.Allow, "operator mutations are not freshness-gated (OP-5)")
+	assert.Equal(t, time.Unix(staleAuthTime, 0).UTC().Format(time.RFC3339), d.Headers[domain.HeaderAuthTime])
+}
+
 func TestOperator_AuthTime_Zero_HeaderAbsent(t *testing.T) {
 	t.Parallel()
 	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
