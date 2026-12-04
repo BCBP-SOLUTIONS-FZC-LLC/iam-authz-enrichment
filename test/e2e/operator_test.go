@@ -209,3 +209,85 @@ func TestOperator_UsageMeteringRoutes(t *testing.T) {
 		})
 	}
 }
+
+// buildOperatorRequestWith is buildOperatorRequest plus an auth_time claim and
+// raw request headers (which a hostile client may set and Envoy must not trust).
+func buildOperatorRequestWith(t *testing.T, method, path string, authTime float64, spoofed map[string]string, roles ...any) *authv3.CheckRequest {
+	t.Helper()
+	fields := map[string]any{
+		"sub":          e2eOperatorSub,
+		"iss":          e2eOperatorIssuer,
+		"realm_access": map[string]any{"roles": roles},
+	}
+	if authTime != 0 {
+		fields["auth_time"] = authTime
+	}
+	claims, err := structpb.NewStruct(fields)
+	require.NoError(t, err)
+	return &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
+		MetadataContext: &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
+			"envoy.filters.http.jwt_authn": {Fields: map[string]*structpb.Value{"trial": structpb.NewStructValue(claims)}},
+		}},
+		Request: &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{Method: method, Path: path, Headers: spoofed}},
+	}}
+}
+
+// Operator console routes (O-8, O-9, O-10, O-4, O-7, CAT-6a): admitted by the
+// prefix alone, with spoofed identity headers overwritten.
+func TestOperator_ConsoleRoutes_HeadersAndSpoofing(t *testing.T) {
+	spoofed := map[string]string{
+		"x-tenant-id": "evil", "x-user-id": "evil", "x-tenant-roles": "tenant_owner",
+		"x-departments": "evil:approver", "x-plan": "enterprise", "x-feature-flags": "all",
+		"x-residency-mode": "strict", "x-auth-time": "2000-01-01T00:00:00Z",
+	}
+	nilT := "00000000-0000-0000-0000-000000000000"
+	for _, c := range []struct{ method, path, tenant string }{
+		{"GET", "/api/v1/operator/tenants", nilT},
+		{"GET", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/feature-flags", e2eOperatorTenant},
+		{"PATCH", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/feature-flags", e2eOperatorTenant},
+		{"GET", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/members", e2eOperatorTenant},
+		{"POST", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/reassign-owner", e2eOperatorTenant},
+		{"GET", "/api/v1/operator/departments", nilT},
+	} {
+		resp := doCheck(t, buildOperatorRequestWith(t, c.method, c.path, 1699000000, spoofed, "platform_operator"))
+		require.NotNil(t, resp.GetOkResponse(), "%s: got %q", c.path, denyReason(resp))
+		h := headerMap(resp)
+		require.Equal(t, c.tenant, h["x-tenant-id"], c.path)
+		require.Equal(t, e2eOperatorSub, h["x-user-id"], c.path)
+		require.Equal(t, "platform_operator", h["x-tenant-roles"], c.path)
+		require.Equal(t, "2023-11-03T08:26:40Z", h["x-auth-time"], c.path)
+		for _, k := range []string{"x-departments", "x-plan", "x-feature-flags", "x-residency-mode"} {
+			require.Empty(t, h[k], "%s %s", c.path, k)
+		}
+	}
+	resp := doCheck(t, buildOperatorRequestWith(t, "GET", "/api/v1/operator/departments", 0, spoofed, "platform_operator"))
+	require.NotNil(t, resp.GetOkResponse())
+	_, has := headerMap(resp)["x-auth-time"]
+	require.False(t, has, "auth_time 0: x-auth-time absent")
+}
+
+// OP-5 (LLD §8.9.2): no operator MFA-freshness gate; update with the LLD.
+func TestOperator_StaleAuthTime_NotGated(t *testing.T) {
+	resp := doCheck(t, buildOperatorRequestWith(t, "PATCH",
+		"/api/v1/operator/tenants/"+e2eOperatorTenant+"/feature-flags", 1000000000, nil, "platform_operator"))
+	require.NotNil(t, resp.GetOkResponse(),
+		"operator mutations are not freshness-gated (OP-5, LLD §8.9.2); got %q", denyReason(resp))
+}
+
+func TestOperator_NonCanonicalAndMalformed_Denied(t *testing.T) {
+	cases := map[string]struct {
+		path, reason string
+	}{
+		"traversal":     {"/api/v1/operator/../tenants/" + e2eOperatorTenant + "/members", "DENY_MALFORMED_IDENTITY"},
+		"encoded_dots":  {"/api/v1/operator/%2e%2e/tenants", "DENY_MALFORMED_IDENTITY"},
+		"doubled_slash": {"/api/v1/operator//departments", "DENY_MALFORMED_IDENTITY"},
+		"doubled_front": {"/api/v1//operator/departments", "DENY_ROLE_INSUFFICIENT"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			resp := doCheck(t, buildOperatorRequest(t, "GET", c.path, "platform_operator"))
+			require.Nil(t, resp.GetOkResponse())
+			require.Equal(t, c.reason, denyReason(resp))
+		})
+	}
+}

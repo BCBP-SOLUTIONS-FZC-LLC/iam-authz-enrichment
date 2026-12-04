@@ -194,6 +194,29 @@ func TestOperator_AuthTime_NonZero_HeaderInjected(t *testing.T) {
 		"x-auth-time must be injected as RFC 3339 UTC for operator tokens with non-zero auth_time (AE-TND-F1)")
 }
 
+// OP-5 (LLD §8.9, AE-53): the operator path has no MFA-freshness gate. A stale
+// auth_time is allowed and forwarded; no I-14 call is made. If an owner-approved
+// window is added (LLD §8.9.2), this test must change with it.
+func TestOperator_StaleAuthTime_NotGated(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+
+	const staleAuthTime int64 = 1000000000 // years old
+	in := usecase.CheckInput{
+		Claims: usecase.Claims{
+			Subject:  operatorSub,
+			Issuer:   operatorIssuer,
+			Roles:    []string{domain.PlatformOperatorRole},
+			AuthTime: staleAuthTime,
+		},
+		Request: policy.RequestFacts{Method: "PATCH", Path: "/api/v1/operator/tenants/" + targetTenant + "/entitlement-overrides/x"},
+	}
+	d := checker.Check(context.Background(), in)
+
+	require.True(t, d.Allow, "operator mutations are not freshness-gated (OP-5, LLD §8.9.2): if an owner-approved window (OPERATOR_MFA_FRESHNESS_SECONDS, option B) was added, update this test and LLD §8.9.2 together; otherwise a stale auth_time started being refused by mistake")
+	assert.Equal(t, time.Unix(staleAuthTime, 0).UTC().Format(time.RFC3339), d.Headers[domain.HeaderAuthTime])
+}
+
 func TestOperator_AuthTime_Zero_HeaderAbsent(t *testing.T) {
 	t.Parallel()
 	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
@@ -419,4 +442,145 @@ func TestOperator_InvoiceDispositionRoute_AllowAndDeny(t *testing.T) {
 		operatorInput("POST", "/api/v1/operator/tenants/not-a-uuid/invoices/"+invoiceID+"/disposition", domain.PlatformOperatorRole))
 	assert.False(t, d.Allow, "malformed tenant UUID must be denied")
 	assert.Equal(t, domain.DenyMalformedIdentity, d.Reason)
+}
+
+// The console's routes (O-8 tenant list, O-9 feature-flag read, O-10 members,
+// CAT-6a departments, O-4 PATCH, O-7 reassign-owner). The prefix is the only
+// allow-list, so this pins the injected headers for each shape.
+var consoleOperatorRoutes = []struct {
+	name, method, path string
+	tenantInPath       bool
+}{
+	{"O-8 list tenants", "GET", "/api/v1/operator/tenants", false},
+	{"O-8 list tenants with query", "GET", "/api/v1/operator/tenants?q=acme&limit=20", false},
+	{"O-9 read flags", "GET", "/api/v1/operator/tenants/" + targetTenant + "/feature-flags", true},
+	{"O-4 replace flags", "PATCH", "/api/v1/operator/tenants/" + targetTenant + "/feature-flags", true},
+	{"O-10 members", "GET", "/api/v1/operator/tenants/" + targetTenant + "/members", true},
+	{"O-7 reassign owner", "POST", "/api/v1/operator/tenants/" + targetTenant + "/reassign-owner", true},
+	{"CAT-6a departments", "GET", "/api/v1/operator/departments", false},
+}
+
+func TestOperator_ConsoleRoutes_AdmitWithExactHeaders(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+	const authTime int64 = 1699000000
+
+	for _, r := range consoleOperatorRoutes {
+		for _, withAuthTime := range []bool{true, false} {
+			in := operatorInput(r.method, r.path, domain.PlatformOperatorRole, "pci_owner_reviewer")
+			if withAuthTime {
+				in.Claims.AuthTime = authTime
+			}
+			d := checker.Check(context.Background(), in)
+			require.True(t, d.Allow, r.name)
+
+			wantTenant := domain.NilTenantID
+			if r.tenantInPath {
+				wantTenant = targetTenant
+			}
+			want := map[string]string{
+				domain.HeaderTenantID:      wantTenant,
+				domain.HeaderUserID:        operatorSub,
+				domain.HeaderTenantRoles:   "platform_operator,pci_owner_reviewer",
+				domain.HeaderDepartments:   "",
+				domain.HeaderPlan:          "",
+				domain.HeaderFeatureFlags:  "",
+				domain.HeaderResidencyMode: "",
+			}
+			if withAuthTime {
+				want[domain.HeaderAuthTime] = time.Unix(authTime, 0).UTC().Format(time.RFC3339)
+			}
+			assert.Equal(t, want, d.Headers, "%s (auth_time=%v)", r.name, withAuthTime)
+		}
+	}
+}
+
+func TestOperator_ConsoleRoutes_DeniedWithoutRole(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+	for _, r := range consoleOperatorRoutes {
+		d := checker.Check(context.Background(), operatorInput(r.method, r.path, "offline_access"))
+		assert.False(t, d.Allow, r.name)
+		assert.Equal(t, domain.DenyRoleInsufficient, d.Reason, r.name)
+	}
+}
+
+// OP-2: the prefix check must not be bypassable by a path that a downstream
+// service would resolve elsewhere.
+func TestOperator_NonCanonicalPaths_Denied(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+	// Outside the prefix as written: refused as not an operator route.
+	for _, path := range []string{
+		"//api/v1/operator/departments",
+		"/api/v1//operator/departments",
+		"/API/V1/OPERATOR/departments",
+	} {
+		d := checker.Check(context.Background(), operatorInput("GET", path, domain.PlatformOperatorRole))
+		assert.False(t, d.Allow, path)
+		assert.Equal(t, domain.DenyRoleInsufficient, d.Reason, path)
+	}
+	// Inside the prefix but not canonical: malformed identity.
+	for _, path := range []string{
+		"/api/v1/operator/../tenants/" + targetTenant + "/members",
+		"/api/v1/operator/tenants/" + targetTenant + "/../../../tenants/x",
+		"/api/v1/operator/./departments",
+		"/api/v1/operator//departments",
+		"/api/v1/operator/%2e%2e/tenants/" + targetTenant + "/members",
+		"/api/v1/operator/%2E%2E/tenants",
+		"/api/v1/operator/tenants%2Fx",
+		"/api/v1/operator/tenants%5Cx",
+		`/api/v1/operator/tenants\x`,
+	} {
+		d := checker.Check(context.Background(), operatorInput("GET", path, domain.PlatformOperatorRole))
+		assert.False(t, d.Allow, path)
+		assert.Equal(t, domain.DenyMalformedIdentity, d.Reason, path)
+	}
+	// A trailing slash and the bare prefix stay admitted.
+	for _, path := range []string{"/api/v1/operator/departments/", "/api/v1/operator/"} {
+		assert.True(t, checker.Check(context.Background(),
+			operatorInput("GET", path, domain.PlatformOperatorRole)).Allow, path)
+	}
+}
+
+// A tenant-realm token (shared or dedicated) never becomes an operator: on an
+// operator route it is decided by the tenant chain, which has no rule that
+// admits /api/v1/operator/*, whether or not it carries the role claim.
+func TestOperator_TenantRealmToken_NeverAdmittedOnOperatorRoute(t *testing.T) {
+	t.Parallel()
+	cache := fixtures.NewFakeCache()
+	cache.SeedMembershipContext(tenant, user, domain.MembershipContext{Roles: []string{"tenant_admin", "tenant_owner"}}, domain.CacheFresh)
+	cache.SeedTenantContext(tenant, domain.TenantContext{Plan: "pro", ResidencyMode: "standard"}, domain.CacheFresh)
+	checker := usecase.NewChecker(cache, &fixtures.FakeOrgMembershipClient{},
+		usecase.NewRealmMap(map[string]string{dedicatedIssuer: tenant}, 5*time.Second),
+		usecase.NewRestrictedTenderSet(5*time.Second), fixtures.NoopLogger{}, usecase.NoopRecorder{},
+		usecase.CheckerConfig{SharedRealmIssuer: sharedRealmIssuer, OperatorIssuer: operatorIssuer})
+
+	for name, roles := range map[string][]string{
+		"no_operator_role":     nil,
+		"claims_platform_role": {domain.PlatformOperatorRole},
+		"claims_all_operator":  {domain.PlatformOperatorRole, "pci_owner_reviewer"},
+	} {
+		for _, path := range []string{"/api/v1/operator/tenants", "/api/v1/operator/tenants/" + tenant + "/feature-flags", "/api/v1/operator/departments"} {
+			d := checker.Check(context.Background(), usecase.CheckInput{
+				Claims:  usecase.Claims{Subject: user, Issuer: dedicatedIssuer, Roles: roles},
+				Request: policy.RequestFacts{Method: "GET", Path: path},
+			})
+			if d.Allow {
+				assert.NotContains(t, d.Headers[domain.HeaderTenantRoles], domain.PlatformOperatorRole, "%s %s", name, path)
+				assert.Equal(t, tenant, d.Headers[domain.HeaderTenantID], "%s %s: tenant token keeps its own tenant", name, path)
+			}
+		}
+	}
+}
+
+// An operator-realm issuer must not leak into the shared-realm path: a token
+// from an unknown issuer stays DENY_MALFORMED_IDENTITY, never an operator.
+func TestOperator_UnknownIssuer_NotOperator(t *testing.T) {
+	t.Parallel()
+	checker := newOperatorChecker(&fixtures.FakeOrgMembershipClient{}, fixtures.NoopLogger{}, operatorIssuer)
+	in := operatorInput("GET", "/api/v1/operator/departments", domain.PlatformOperatorRole)
+	in.Claims.Issuer = operatorIssuer + "/"
+	d := checker.Check(context.Background(), in)
+	assert.False(t, d.Allow)
 }

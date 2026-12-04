@@ -167,3 +167,117 @@ func TestServer_Check_MissingSubject_DeniesMalformedIdentity(t *testing.T) {
 	require.NotNil(t, denied)
 	assert.EqualValues(t, 401, denied.GetStatus().GetCode())
 }
+
+const (
+	opIssuer  = "https://kc.example.com/realms/platform"
+	opSub     = "7f1c2a9e-0b6d-4c3e-9a51-2f8e4d6b1c07"
+	opTenant  = "3b9d6c2e-5a14-4f7b-8e21-9c0a7d3f6e58"
+	opPayload = "platform"
+)
+
+func newOperatorServer(t *testing.T) *grpcadapter.Server {
+	t.Helper()
+	realmMap := usecase.NewRealmMap(map[string]string{testIssuer: testTenant}, 5*time.Second)
+	checker := usecase.NewChecker(fixtures.NewFakeCache(), &fixtures.FakeOrgMembershipClient{}, realmMap,
+		usecase.NewRestrictedTenderSet(5*time.Second), fixtures.NoopLogger{}, usecase.NoopRecorder{},
+		usecase.CheckerConfig{OperatorIssuer: opIssuer})
+	return grpcadapter.NewServer(checker, grpcadapter.JWTMetadata{
+		Namespace: jwtNamespace, PayloadKey: jwtPayload, OperatorPayloadKey: opPayload})
+}
+
+// operatorRequest puts the platform-realm claims under the operator provider's
+// own payload key, as the gateway's OP-G2 provider `platform` does.
+func operatorRequest(t *testing.T, method, path string, authTime float64, roles []interface{}, spoofed map[string]string) *authv3.CheckRequest {
+	t.Helper()
+	fields := map[string]interface{}{
+		"sub": opSub, "iss": opIssuer,
+		"realm_access": map[string]interface{}{"roles": roles},
+	}
+	if authTime != 0 {
+		fields["auth_time"] = authTime
+	}
+	claims, err := structpb.NewStruct(fields)
+	require.NoError(t, err)
+	return &authv3.CheckRequest{Attributes: &authv3.AttributeContext{
+		MetadataContext: &corev3.Metadata{FilterMetadata: map[string]*structpb.Struct{
+			jwtNamespace: {Fields: map[string]*structpb.Value{opPayload: structpb.NewStructValue(claims)}},
+		}},
+		Request: &authv3.AttributeContext_Request{Http: &authv3.AttributeContext_HttpRequest{
+			Method: method, Path: path, Headers: spoofed}},
+	}}
+}
+
+func okHeaders(resp *authv3.CheckResponse) map[string]string {
+	m := map[string]string{}
+	for _, h := range resp.GetOkResponse().GetHeaders() {
+		m[h.GetHeader().GetKey()] = h.GetHeader().GetValue()
+	}
+	return m
+}
+
+func TestServer_Check_Operator_AdmitsAndOverwritesSpoofedHeaders(t *testing.T) {
+	t.Parallel()
+	server := newOperatorServer(t)
+	spoofed := map[string]string{
+		domain.HeaderTenantID:      "evil-tenant",
+		domain.HeaderUserID:        "evil-user",
+		domain.HeaderTenantRoles:   "tenant_owner",
+		domain.HeaderDepartments:   "evil:approver",
+		domain.HeaderPlan:          "enterprise",
+		domain.HeaderFeatureFlags:  "all",
+		domain.HeaderResidencyMode: "strict",
+		domain.HeaderAuthTime:      "2000-01-01T00:00:00Z",
+	}
+	roles := []interface{}{"platform_operator", "pci_owner_reviewer"}
+
+	for _, tc := range []struct {
+		method, path, wantTenant string
+	}{
+		{"GET", "/api/v1/operator/tenants", domain.NilTenantID},
+		{"GET", "/api/v1/operator/tenants/" + opTenant + "/feature-flags", opTenant},
+		{"PATCH", "/api/v1/operator/tenants/" + opTenant + "/feature-flags", opTenant},
+		{"GET", "/api/v1/operator/tenants/" + opTenant + "/members", opTenant},
+		{"POST", "/api/v1/operator/tenants/" + opTenant + "/reassign-owner", opTenant},
+		{"GET", "/api/v1/operator/departments", domain.NilTenantID},
+	} {
+		resp, err := server.Check(context.Background(), operatorRequest(t, tc.method, tc.path, 1699000000, roles, spoofed))
+		require.NoError(t, err)
+		require.NotNil(t, resp.GetOkResponse(), tc.path)
+		assert.Equal(t, map[string]string{
+			domain.HeaderTenantID:      tc.wantTenant,
+			domain.HeaderUserID:        opSub,
+			domain.HeaderTenantRoles:   "platform_operator,pci_owner_reviewer",
+			domain.HeaderDepartments:   "",
+			domain.HeaderPlan:          "",
+			domain.HeaderFeatureFlags:  "",
+			domain.HeaderResidencyMode: "",
+			domain.HeaderAuthTime:      "2023-11-03T08:26:40Z",
+		}, okHeaders(resp), tc.path)
+	}
+
+	// auth_time 0: the header is absent, so a spoofed one is not echoed either.
+	resp, err := server.Check(context.Background(), operatorRequest(t, "GET", "/api/v1/operator/departments", 0, roles, spoofed))
+	require.NoError(t, err)
+	_, has := okHeaders(resp)[domain.HeaderAuthTime]
+	assert.False(t, has)
+}
+
+func TestServer_Check_Operator_Denies(t *testing.T) {
+	t.Parallel()
+	server := newOperatorServer(t)
+	op := []interface{}{"platform_operator"}
+	for name, c := range map[string]struct {
+		req    *authv3.CheckRequest
+		reason domain.DenyReason
+	}{
+		"outside_prefix": {operatorRequest(t, "GET", "/api/v1/tenants/"+opTenant+"/members", 0, op, nil), domain.DenyRoleInsufficient},
+		"no_role":        {operatorRequest(t, "GET", "/api/v1/operator/departments", 0, []interface{}{"offline_access"}, nil), domain.DenyRoleInsufficient},
+		"bad_tenant":     {operatorRequest(t, "GET", "/api/v1/operator/tenants/acme/members", 0, op, nil), domain.DenyMalformedIdentity},
+		"traversal":      {operatorRequest(t, "GET", "/api/v1/operator/../tenants/"+opTenant+"/members", 0, op, nil), domain.DenyMalformedIdentity},
+	} {
+		resp, err := server.Check(context.Background(), c.req)
+		require.NoError(t, err, name)
+		require.Nil(t, resp.GetOkResponse(), name)
+		assert.Contains(t, resp.GetDeniedResponse().GetBody(), string(c.reason), name)
+	}
+}

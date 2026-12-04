@@ -47,6 +47,9 @@ explicitly signed off, before production traffic.
 
 - [ ] **OP-G1** Keycloak platform realm with the `platform_operator` role, MFA
       required, short sessions, and operator users provisioned. Note its issuer URL.
+      Realm Provisioner creates `bcbp-platform` and the `platform-web` PKCE client
+      (realm-wide OTP, 5-min access token, 30-min idle, 8-h max); this service
+      runs no operator MFA-freshness gate (LLD §8.9, OP-5; options in §8.9.2).
 - [ ] **OP-G2** Gateway `jwt_authn` provider for the platform realm, accepted
       on `/api/v1/operator/*` only (platform edge), named `platform`:
       `JWT_OPERATOR_PAYLOAD_KEY: "platform"` is already set in staging/prod
