@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Docs (2026-12-04 — operator path stated for the operator console, no operator MFA-freshness gate, AE-53, LLD rev 1.56)
 
 - **No behaviour change.** Answers the frontend's operator hand-off (OP-FE-Q3..Q6) in LLD §8.9: the platform realm is the operator signal and the UI needs no role claim; there is no operator P-35 and none is needed; there is no per-route allow-list beyond the `/api/v1/operator/` prefix plus `platform_operator`; and the operator path runs **no** MFA-freshness gate (new invariant OP-5) because the LLD states no operator window. Operator MFA is the platform realm's login-time OTP. §8.9.2 lists the options (current, a configured `OPERATOR_MFA_FRESHNESS_SECONDS` default off, per-route in owners) for the owners; nothing was invented. OP-G1 status text updated. New test `TestOperator_StaleAuthTime_NotGated`.
+- **Operator path rejects non-canonical paths (defence in depth).** `/api/v1/operator/../tenants/{id}/members` passed the prefix check and was decided as an operator route with a nil tenant; a `.`/`..`/empty segment, backslash or percent-encoded `.`/`/`/`\` after the prefix is now `DENY_MALFORMED_IDENTITY` (LLD §8.9 step 5). Tests broadened across usecase, gRPC adapter and e2e for the console routes (O-8/O-9/O-10/O-4/O-7/CAT-6a), header injection and overwrite, and the deny set.
 
 ### Tests (2026-11-30 — Usage & Metering UM-O1..UM-O7 operator routes, UM-OQ-9, LLD rev 1.55)
 

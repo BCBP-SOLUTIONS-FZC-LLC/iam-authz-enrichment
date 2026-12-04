@@ -837,6 +837,7 @@ Platform operators sign in to a dedicated **platform realm**, never a tenant rea
 | 2 | `realm_access.roles` contains `platform_operator` | `DENY_ROLE_INSUFFICIENT` (403) |
 | 3 | `sub` is a UUID — every service parses `x-user-id` as one | `DENY_MALFORMED_IDENTITY` (401) |
 | 4 | Tenant: the UUID after `/api/v1/operator/tenants/`, or the nil UUID if the route names none; a present but non-UUID (or nil) segment fails | `DENY_MALFORMED_IDENTITY` (401) |
+| 5 | (v1.56) Path is canonical: no `.`/`..`/empty segment, backslash or percent-encoded `.`, `/`, `\` after the prefix — defence in depth, since Envoy normalises first | `DENY_MALFORMED_IDENTITY` (401) |
 
 **On Allow:** `x-tenant-id` (step 4), `x-user-id` (`sub`), `x-tenant-roles` = all platform-realm roles comma-joined (v1.52 AE-50 — the gate still requires `platform_operator`; all roles are forwarded so downstream services, e.g. Billing's `pci_owner_reviewer` gate for B-O17, need not ask AuthZ to enumerate them), and `x-departments` / `x-plan` / `x-feature-flags` / `x-residency-mode` empty. All are overwritten as for every Allow (AE-SEC-1). Downstream services need no change: their `RequireOperatorRole` already checks `platform_operator` in `x-tenant-roles`, and the nil-UUID `x-tenant-id` is the existing cross-tenant sentinel.
 
