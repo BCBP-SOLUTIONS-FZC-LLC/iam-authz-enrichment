@@ -43,7 +43,7 @@ services:
       start_period: 15s
 
   valkey:
-    image: valkey/valkey:8-alpine
+    image: valkey/valkey:9.2.1-alpine
     ports:
       # Host-side port only — mapped off the 6379 default because several
       # sibling IAM repos' own docker-compose stacks already claim it
@@ -70,7 +70,7 @@ services:
     # NOTE: CI (.github/workflows/validate-test.yml) does not use this
     # compose file — it runs a bare `localstack` service container and
     # scripts/init-localstack.sh directly, which stays untouched here.
-    image: floci/floci:2.1.0-compat
+    image: floci/floci:2.6.0-compat
     ports:
       # Host-side port only — mapped off the 4566 default because several
       # sibling IAM repos' own docker-compose stacks already claim it
@@ -107,7 +107,7 @@ services:
     # Web console for floci — browse the five SQS queues at
     # http://localhost:4502 instead of the aws CLI. Talks to `floci` over
     # the compose network.
-    image: floci/floci-ui:0.5.0
+    image: floci/floci-ui:0.10.0
     ports:
       # Host 4502 → container 4500. 4500/4501 are claimed by
       # iam-org-membership's/iam-delegation's own floci-ui instances so
