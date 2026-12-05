@@ -41,7 +41,7 @@
       "detail": "The tenant is read-only; changes are not allowed.",
       "retryable": false,
       "action": "none",
-      "meaning": "A POST, PUT, PATCH or DELETE on a cancelled (read-only) tenant. Never sent on GET or HEAD, nor on the owner's reactivation (Billing B-P14, POST /api/v1/tenants/{id}/subscription/reactivate), which is exempt so a cancelled tenant can pay to come back."
+      "meaning": "A POST, PUT, PATCH or DELETE on a cancelled (read-only) tenant. Never sent on GET or HEAD, nor on the owner's reactivation (Billing B-P14, POST /api/v1/tenants/{id}/subscription/reactivate), which is exempt so a cancelled tenant can pay to come back, nor on five Notification self-service writes (POST /api/v1/notifications/{id}/read, POST /api/v1/notifications/read-all, POST /api/v1/notifications/{id}/archive, POST /api/v1/push-devices, DELETE /api/v1/push-devices/{id})."
     },
     {
       "errorCode": "DENY_ROLE_INSUFFICIENT",
