@@ -90,8 +90,62 @@ const (
 	reactivatePathSuffix = "/subscription/reactivate"
 )
 
+// Notification self-service writes (C-IAM-11, AE-54). They change only the
+// caller's own notification state; Notification itself restricts every route
+// to rows whose user_id equals x-user-id. The paths carry no tenant.
+const (
+	notificationsPrefix = "/api/v1/notifications/"
+	pushDevicesPath     = "/api/v1/push-devices"
+	pushDevicesPrefix   = pushDevicesPath + "/"
+)
+
+// notificationSegment reports whether s is a valid ":id" path segment: one
+// non-empty segment of letters, digits, '-' or '_' (UUID/ULID shaped). Anything
+// else (empty, '.', '..', '%', '\\', '/', ';') fails closed.
+func notificationSegment(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// notificationWriteExempt matches the five Notification writes by exact method
+// and path shape (query already removed).
+func notificationWriteExempt(method, path string) bool {
+	switch method {
+	case "POST":
+		if path == pushDevicesPath || path == notificationsPrefix+"read-all" {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(path, notificationsPrefix); ok {
+			if id, ok := strings.CutSuffix(rest, "/read"); ok {
+				return notificationSegment(id)
+			}
+			if id, ok := strings.CutSuffix(rest, "/archive"); ok {
+				return notificationSegment(id)
+			}
+		}
+	case "DELETE":
+		if id, ok := strings.CutPrefix(path, pushDevicesPrefix); ok {
+			return notificationSegment(id)
+		}
+	}
+	return false
+}
+
 // ReadOnlyExempt reports whether a mutation is exempt from the read-only gate
-// (§3.1 step 2, LLD §8.7, AE-52). Exactly one request is: paying to leave the
+// (§3.1 step 2, LLD §8.7, AE-52, AE-54). Six requests are: five Notification
+// self-service writes (see notificationWriteExempt; no tenant in the path, so
+// the token tenant, already the caller's, only has to be resolved) and the
+// one below, paying to leave the
 // read-only state, Billing's B-P14
 // `POST /api/v1/tenants/{tenant}/subscription/reactivate`. Without it a
 // cancelled tenant could only come back through support (Billing hand-off
@@ -105,11 +159,15 @@ const (
 // Billing still checks its own `subscription.manage` permission, which is what
 // limits the route to the owner: AuthZ admits any active member of the tenant.
 func ReadOnlyExempt(method, path, tenant string) bool {
-	if method != "POST" || tenant == "" {
+	if tenant == "" {
 		return false
 	}
 	if i := strings.IndexByte(path, '?'); i >= 0 {
 		path = path[:i]
 	}
-	return path == reactivatePathPrefix+tenant+reactivatePathSuffix
+	if method != "POST" {
+		return notificationWriteExempt(method, path)
+	}
+	return path == reactivatePathPrefix+tenant+reactivatePathSuffix ||
+		notificationWriteExempt(method, path)
 }

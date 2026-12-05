@@ -11,7 +11,7 @@ This file provides guidance to Claude Code when working with the **AuthZ Enrichm
 `iam-authz-enrichment` is a **private Go service** (module: `github.com/BCBP-SOLUTIONS-FZC-LLC/iam-authz-enrichment`, Go 1.26.11+) that implements Envoy's `ext_authz` v3 gRPC contract (`envoy.service.auth.v3.Authorization/Check`) as the platform's Policy Decision Point. It is the **sole inbound interface** — no business HTTP API, no database, publishes zero events.
 
 **Key responsibilities:**
-- Evaluate the §3.1 precedence chain (first-failing-check-wins): subject resolution → read-only gate (exempts only Billing's B-P14 reactivate on the token's own tenant, AE-52) → base role/department policy → tender-ACL overlay → MFA-freshness gate.
+- Evaluate the §3.1 precedence chain (first-failing-check-wins): subject resolution → read-only gate (exempts only Billing's B-P14 reactivate on the token's own tenant, AE-52, and five Notification self-service writes, AE-54) → base role/department policy → tender-ACL overlay → MFA-freshness gate.
 - Cache membership/tenant/tender-ACL context in Valkey with jittered TTLs, serving both the fresh-read and §7 stale-if-error paths from one envelope.
 - Consume 5 SQS queues (membership/user/billing/tenant/tender) — 22 event types total — to evict stale cache entries. Idempotent via `ae:processed:{event_id}`, no publishing. Glue-encoded envelopes decoded by `events.GlueDecodeCodec`. `MembershipRevoked` gets wider eviction (also clears `ae:tender_acl` per user — LLD §16 AE-20). `tenant-authz-q` handles 8 types: TenantConverted, TenantRealmReady, TenantSettingChanged (CD-37), TenantSuspended, TenantReactivated (operator), TenantOffboarded, TrialExpired, TrialReactivated.
 

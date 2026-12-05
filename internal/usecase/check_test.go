@@ -422,6 +422,43 @@ func TestCheck_ReadOnlyGate_ReactivateExempt(t *testing.T) {
 	}
 }
 
+// C-IAM-11 (AE-54): the five Notification self-service writes pass the
+// read-only gate for a member of the (read-only) token tenant; nothing near
+// them does.
+func TestCheck_ReadOnlyGate_NotificationWritesExempt(t *testing.T) {
+	t.Parallel()
+	cache := fixtures.NewFakeCache()
+	cache.SeedMembershipContext(tenant, user, domain.NewMembershipContext(), domain.CacheFresh)
+	cache.SeedTenantContext(tenant, domain.TenantContext{ReadOnly: true, FeatureFlags: []string{}}, domain.CacheFresh)
+	checker := newTestChecker(cache, &fixtures.FakeOrgMembershipClient{}, nil)
+
+	for _, req := range []policy.RequestFacts{
+		{Method: "POST", Path: "/api/v1/notifications/n-1/read"},
+		{Method: "POST", Path: "/api/v1/notifications/read-all"},
+		{Method: "POST", Path: "/api/v1/notifications/n-1/archive"},
+		{Method: "POST", Path: "/api/v1/push-devices"},
+		{Method: "DELETE", Path: "/api/v1/push-devices/d-1"},
+	} {
+		d := checker.Check(context.Background(), usecase.CheckInput{Claims: baseClaims(), Request: req})
+		require.True(t, d.Allow, "%s %s", req.Method, req.Path)
+		assert.Equal(t, tenant, d.Headers[domain.HeaderTenantID])
+		assert.Equal(t, user, d.Headers[domain.HeaderUserID])
+		assert.Equal(t, "read_only", d.Headers[domain.HeaderFeatureFlags])
+	}
+	for _, req := range []policy.RequestFacts{
+		{Method: "PUT", Path: "/api/v1/notifications/n-1/read"},
+		{Method: "POST", Path: "/api/v1/notifications/n-1/read/"},
+		{Method: "POST", Path: "/api/v1/notifications/a/b/read"},
+		{Method: "POST", Path: "/api/v1/push-devices/d-1"},
+		{Method: "DELETE", Path: "/api/v1/push-devices"},
+		{Method: "PUT", Path: "/api/v1/tenant/notification-settings"},
+	} {
+		d := checker.Check(context.Background(), usecase.CheckInput{Claims: baseClaims(), Request: req})
+		assert.False(t, d.Allow, "%s %s", req.Method, req.Path)
+		assert.Equal(t, domain.DenyTenantReadOnly, d.Reason, "%s %s", req.Method, req.Path)
+	}
+}
+
 // The exemption skips only the read-only gate: a later check still denies.
 func TestCheck_ReadOnlyGate_ReactivateExempt_LaterChecksStillRun(t *testing.T) {
 	t.Parallel()

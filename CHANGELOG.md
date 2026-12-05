@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (2026-12-05 — Notification read-only exemption C-IAM-11, AE-54, LLD rev 1.57)
+
+- **Five Notification self-service writes pass the read-only gate.** `policy.ReadOnlyExempt` exempted only Billing's B-P14 reactivate (AE-52). It now also exempts `POST /api/v1/notifications/:id/read`, `POST /api/v1/notifications/read-all`, `POST /api/v1/notifications/:id/archive`, `POST /api/v1/push-devices` and `DELETE /api/v1/push-devices/:id`, so users of a `cancelled` tenant in its grace period can mark the cancellation email read and register or remove a phone. Matched by exact method and path shape, failing closed: `:id` is one non-empty `[A-Za-z0-9_-]` segment; no prefix or wildcard, trailing slash, extra segment, case or encoded variant, or other method. The paths carry no tenant, so the binding is the token's resolved tenant (an empty one is never exempt); Notification restricts each route to the caller's own rows. Only the read-only gate is skipped. **Contract:** `DENY_TENANT_READ_ONLY` is no longer sent for these five. Tests: `TestReadOnlyExempt` (positive and negative table), `TestCheck_ReadOnlyGate_NotificationWritesExempt`.
+
 ### Docs (2026-12-04 — operator path stated for the operator console, no operator MFA-freshness gate, AE-53, LLD rev 1.56)
 
 - **No behaviour change.** Answers the frontend's operator hand-off (OP-FE-Q3..Q6) in LLD §8.9: the platform realm is the operator signal and the UI needs no role claim; there is no operator P-35 and none is needed; there is no per-route allow-list beyond the `/api/v1/operator/` prefix plus `platform_operator`; and the operator path runs **no** MFA-freshness gate (new invariant OP-5) because the LLD states no operator window. Operator MFA is the platform realm's login-time OTP. §8.9.2 lists the options (current, a configured `OPERATOR_MFA_FRESHNESS_SECONDS` default off, per-route in owners) for the owners; nothing was invented. OP-G1 status text updated. New test `TestOperator_StaleAuthTime_NotGated`.
