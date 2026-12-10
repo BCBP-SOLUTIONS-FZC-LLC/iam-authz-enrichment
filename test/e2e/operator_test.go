@@ -126,10 +126,11 @@ func TestOperator_Denials(t *testing.T) {
 	}
 }
 
-// OP-G4 coverage for Commercial Billing's operator routes B-O1..B-O18 (Billing
-// LLD §5.3, BL-OQ-9; B-O16 BL-OQ-25, B-O17 BL-OQ-26, B-O18 BL-OQ-31), through the real binary. No route list exists in this
-// service: the whole /api/v1/operator/ prefix is admitted, so this pins that
-// each Billing path is allowed with the right x-tenant-id.
+// OP-G4 coverage for Commercial Billing's operator routes B-O1..B-O19 (Billing
+// LLD §5.3, BL-OQ-9; B-O16 BL-OQ-25, B-O17 BL-OQ-26, B-O18 BL-OQ-31, B-O19 AZ-2),
+// through the real binary. No route list exists in this service: the whole
+// /api/v1/operator/ prefix is admitted, so this pins that each Billing path is
+// allowed with the right x-tenant-id.
 func TestOperator_BillingRoutes(t *testing.T) {
 	const runID = "0193a8f0-1c2d-7e3f-9a4b-5c6d7e8f9a0b"
 	routes := []struct {
@@ -154,6 +155,7 @@ func TestOperator_BillingRoutes(t *testing.T) {
 		{"B-O16", "POST", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/invoices/" + runID + "/disposition", true},
 		{"B-O17", "POST", "/api/v1/operator/billing/provider-certifications/" + runID + "/review", false},
 		{"B-O18", "PUT", "/api/v1/operator/tenants/" + e2eOperatorTenant + "/trial-addon-cap", true},
+		{"B-O19", "GET", "/api/v1/operator/billing/reports/trial-addons?month=2026-11", false},
 	}
 	for _, r := range routes {
 		t.Run(r.id, func(t *testing.T) {

@@ -246,10 +246,11 @@ func TestOperator_PathDisabled_OperatorTokenDeniedAsBefore(t *testing.T) {
 	assert.Equal(t, domain.DenyMalformedIdentity, d.Reason)
 }
 
-// billingOperatorRoutes are Commercial Billing's operator routes B-O1..B-O18
-// (Billing LLD §5.3; BL-OQ-9, B-O16 BL-OQ-25, B-O17 BL-OQ-26, B-O18 BL-OQ-31). AuthZ admits the whole /api/v1/operator/
-// prefix, so no route list exists here: these tests pin that every Billing
-// path is admitted with the right tenant header and refused without the role.
+// billingOperatorRoutes are Commercial Billing's operator routes B-O1..B-O19
+// (Billing LLD §5.3; BL-OQ-9, B-O16 BL-OQ-25, B-O17 BL-OQ-26, B-O18 BL-OQ-31,
+// B-O19 AZ-2). AuthZ admits the whole /api/v1/operator/ prefix, so no route list
+// exists here: these tests pin that every Billing path is admitted with the right
+// tenant header and refused without the role.
 var billingOperatorRoutes = []struct {
 	id, method, path string
 	tenantInPath     bool
@@ -272,6 +273,7 @@ var billingOperatorRoutes = []struct {
 	{"B-O16", "POST", "/api/v1/operator/tenants/" + targetTenant + "/invoices/0193a8f0-1c2d-7e3f-9a4b-5c6d7e8f9a0e/disposition", true},
 	{"B-O17", "POST", "/api/v1/operator/billing/provider-certifications/0193a8f0-1c2d-7e3f-9a4b-5c6d7e8f9a0d/review", false},
 	{"B-O18", "PUT", "/api/v1/operator/tenants/" + targetTenant + "/trial-addon-cap", true},
+	{"B-O19", "GET", "/api/v1/operator/billing/reports/trial-addons?month=2026-11", false},
 }
 
 func TestOperator_BillingRoutes_AllowedWithRole(t *testing.T) {
