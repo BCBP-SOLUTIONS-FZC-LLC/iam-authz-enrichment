@@ -55,3 +55,12 @@ DLA-4867-1 exp:2027-01-31
 # module proxy; go get cannot resolve it. Upgrade when a stable v0.59+ release
 # is available on proxy.golang.org.
 GO-2026-5932 exp:2026-12-31
+
+# CVE-2026-97050 — excessive memory consumption from unused JSON error values in
+# encoding/json (stdlib). Fixed in Go 1.27.5 only; the Go security team did not
+# backport the fix to the 1.26.x line. This service uses encoding/json only for
+# reading config and serialising RFC 9457 problem responses — no attacker-
+# controlled JSON input reaches the encoding/json decoder directly (all inbound
+# data arrives via protobuf/gRPC). Upgrade go.mod to 1.27.x once 1.27 is the
+# project-wide minimum and the platform libraries support it.
+CVE-2026-97050 exp:2027-03-31

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Tests (2026-12-10 — Billing B-O19 trial-addons report, AZ-2, LLD rev 1.58)
+
+- **No code change.** Billing's operator route B-O19 `GET /api/v1/operator/billing/reports/trial-addons` (monthly trial add-on CSV report, Billing LLD §5.3 rev 0.77) is under the admitted `/api/v1/operator/` prefix. The unit (`billingOperatorRoutes`) and e2e (`TestOperator_BillingRoutes`) Billing route tables now list B-O1..B-O19. §8.9.1 OP-G4 lists B-O19 (nil-UUID tenant, AZ-2 closed). The gateway run still waits on Platform-edge OP-G2.
+
 ### Changed (2026-12-05 — Notification read-only exemption C-IAM-11, AE-54, LLD rev 1.57)
 
 - **Five Notification self-service writes pass the read-only gate.** `policy.ReadOnlyExempt` exempted only Billing's B-P14 reactivate (AE-52). It now also exempts `POST /api/v1/notifications/:id/read`, `POST /api/v1/notifications/read-all`, `POST /api/v1/notifications/:id/archive`, `POST /api/v1/push-devices` and `DELETE /api/v1/push-devices/:id`, so users of a `cancelled` tenant in its grace period can mark the cancellation email read and register or remove a phone. Matched by exact method and path shape, failing closed: `:id` is one non-empty `[A-Za-z0-9_-]` segment; no prefix or wildcard, trailing slash, extra segment, case or encoded variant, or other method. The paths carry no tenant, so the binding is the token's resolved tenant (an empty one is never exempt); Notification restricts each route to the caller's own rows. Only the read-only gate is skipped. **Contract:** `DENY_TENANT_READ_ONLY` is no longer sent for these five. Tests: `TestReadOnlyExempt` (positive and negative table), `TestCheck_ReadOnlyGate_NotificationWritesExempt`.
