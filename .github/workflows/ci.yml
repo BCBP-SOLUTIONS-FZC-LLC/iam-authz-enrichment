@@ -205,6 +205,7 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore
           cache-dir: /tmp/trivy-cache
+          skip-version-check: true
 
       # SARIF format: uploads to GitHub Security tab.
       - name: Trivy scan — SARIF upload
@@ -217,6 +218,7 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore
           cache-dir: /tmp/trivy-cache
+          skip-version-check: true
 
       # continue-on-error: GitHub Advanced Security (required for SARIF upload
       # on a private repo) may not be enabled — that shouldn't fail the scan.
@@ -235,6 +237,7 @@ jobs:
           output: sbom.cyclonedx.json
           exit-code: "0"
           cache-dir: /tmp/trivy-cache
+          skip-version-check: true
 
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@v7.0.1

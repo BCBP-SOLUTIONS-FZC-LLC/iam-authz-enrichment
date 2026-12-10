@@ -369,7 +369,7 @@ trivy:
 	docker build --platform linux/amd64 \
 	  --secret id=go_private_token,env=GO_PRIVATE_TOKEN \
 	  -t $(TRIVY_IMAGE) .
-	trivy image --severity CRITICAL,HIGH,UNKNOWN --ignore-unfixed --exit-code 1 $(TRIVY_IMAGE)
+	trivy image --severity CRITICAL,HIGH,UNKNOWN --ignore-unfixed --skip-version-check --exit-code 1 $(TRIVY_IMAGE)
 
 # -----------------------------
 # LOAD TEST (manual — not part of CI, see test/load)
