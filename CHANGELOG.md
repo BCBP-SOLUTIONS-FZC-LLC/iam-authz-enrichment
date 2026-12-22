@@ -6,6 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Docs (2026-12-22 — documentation alignment with current project state)
+
+- **asyncapi.yaml aligned with ADR-0009 Option C.** `TenantRoleGranted` and `TenantRoleRevoked` message examples and payload schemas updated from `role_code` (retired) to `role_id` (UUID) + `role_name` (string) to reflect Org & Membership's current event shape. `additionalProperties: true` retained; consumed field is still only `user_id` — the cache-eviction key doesn't use the role fields.
+- **README.md aligned.** Go version 1.26.11+ → 1.27.5+; platform library versions updated (gincommon v2.13.0, events v2.7.0, pgcommon v2.2.1); I-8 mock response updated to ADR-0009 Option C object format; `x-tenant-roles` description adds `"member"` always-first (TR-7) and custom role name contract; CI section adds `validate-dependencies` (OWASP); walkthrough `x-tenant-roles` output updated to `member,tenant_admin`.
+- **ARCHITECTURE.md aligned.** Go version 1.26.11+ → 1.27.5+.
+- **.claude/CLAUDE.md aligned.** Go version; ADR-0009 Option C summary (I-8 object format, ClientRecorder, 18 Tier 3 metrics); `x-tenant-roles` dynamic-role-name contract; OWASP CI note.
+- **.claude/key-files.md aligned.** Metric count 15 → 18; ADR-0009 metrics described; `config/dependency-check-suppressions.xml` section added.
+
+### Changed (2026-12-22 — Go 1.27.5, OWASP dependency scan, platform library updates)
+
+- **Go 1.27.5.** `go.mod` directive bumped from `1.26.12` to `1.27.5`. Dockerfile and `.docker-digests` updated to `golang:1.27.5-alpine`. Run `make pin-base-images` (requires Docker) to fetch and record the real SHA-256 digest before the next Docker image build; until then the placeholder digest `000…` prevents accidental image pushes.
+- **OWASP Dependency-Check added to CI pipeline.** `.github/workflows/validate-dependencies.yml` (reusable, same pattern as `commercial-billing`) runs OWASP Dependency-Check CLI v12.1.3 on `go.mod`, blocking on CVSS ≥ 7.0. Runs in parallel with `validate-quality` and `validate-test`; both `pr-summary` and `push` gate on it. Suppressions file: `config/dependency-check-suppressions.xml` (requires owner, reason, expiry per entry). Needs `NVD_API_KEY` secret — without it the scan fails by design.
+
+### Changed (2026-12-22 — dependency updates)
+
+- **Direct dependencies to latest minor/patch:** platform-gincommon/v2 v2.9.0 → v2.13.0, platform-events/v2 v2.4.0 → v2.7.0, platform-pgcommon/v2 v2.2.0 → v2.2.1, aws-sdk-go-v2 v1.49.0 → v1.51.1 (config v1.33.26→v1.34.2, credentials v1.21.7→v1.22.2, service/sqs v1.53.3→v1.55.2), google.golang.org/grpc v1.85.0 → v1.86.0, genproto/googleapis/rpc to 2026-12-21. No behaviour change. `govulncheck` reports 0 reachable vulnerabilities. `docs/observability/metric-registry.md` regenerated if library metric counts changed.
+
+### Changed (2026-12-22 — ADR-0009 Option C: dynamic tenant roles, LLD rev 1.59)
+
+- **`x-tenant-roles` values are now dynamic role names from Catalog (ADR-0009 Option C).** Org & Membership I-8's `"roles"` JSON array (wire key kept for backward compat) now carries `TenantRoleView` objects — `role_id`, `role_name`, `role_display_name`, `requires_mfa` — instead of plain strings. AuthZ Enrichment extracts `role_name` from each object to build `x-tenant-roles`. The header format (comma-separated strings), name, and downstream contract are unchanged. Platform default role names (`tenant_owner`, `tenant_admin`, `tender_admin`, `director`, `managing_director`) remain stable. Tenant-defined custom role names (e.g. `vp_finance`, `regional_head`) appear as additional comma-separated values in `x-tenant-roles` and are forwarded as-is; AuthZ Enrichment does not gate on them. No cache key, TTL, deny reason, policy predicate, or gRPC interface changes. **Downstream teams must be notified** that `x-tenant-roles` may now carry custom role names beyond the platform defaults and must not error on unknown values. **Observability (AE-55):** two new Tier 3 metrics — `iam_authz_enrichment_i8_role_names_fallback_total` (migration-window backward-compat fallback signal) and `iam_authz_enrichment_i8_empty_role_name_skipped_total` (Catalog data-quality signal) — with two new alerts `AuthzEnrichmentI8RoleNamesFallbackActive` and `AuthzEnrichmentI8EmptyRoleNameSkipped` (both `severity: warning`, `for: 15m`). The orgmembership client gains `WithRecorder(ClientRecorder)` for metric wiring; `cmd/server` passes the production recorder to it.
+
 ### Tests (2026-12-10 — Billing B-O19 trial-addons report, AZ-2, LLD rev 1.58)
 
 - **No code change.** Billing's operator route B-O19 `GET /api/v1/operator/billing/reports/trial-addons` (monthly trial add-on CSV report, Billing LLD §5.3 rev 0.77) is under the admitted `/api/v1/operator/` prefix. The unit (`billingOperatorRoutes`) and e2e (`TestOperator_BillingRoutes`) Billing route tables now list B-O1..B-O19. §8.9.1 OP-G4 lists B-O19 (nil-UUID tenant, AZ-2 closed). The gateway run still waits on Platform-edge OP-G2.

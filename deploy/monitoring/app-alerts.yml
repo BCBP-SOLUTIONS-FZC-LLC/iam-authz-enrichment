@@ -285,3 +285,63 @@ groups:
             being retried and will dead-letter; check Valkey and the handler error
             logs.
           runbook: "docs/observability/runbooks.md#authzenrichmenteventfailureratehigh"
+
+  - name: iam_authz_enrichment_data_quality
+    rules:
+
+      # ── Empty role_name items in I-8 tenant_roles[] (Catalog data-quality) ──
+      # ADR-0009 Option C (AE-55): each increment is one skipped item within
+      # one I-8 response. A nonzero rate means Catalog has at least one role
+      # row without a name. Policy decisions are unaffected (the item is
+      # silently dropped), but a user holding only that role will be denied
+      # access as if they had no roles at all.
+      - alert: AuthzEnrichmentI8EmptyRoleNameSkipped
+        expr: |
+          sum by (domain, service, environment) (
+            rate(iam_authz_enrichment_i8_empty_role_name_skipped_total{domain="iam", service="iam-authz-enrichment"}[15m])
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: iam-authz-enrichment I-8 response contains items with empty role_name — Catalog data-quality issue
+          description: >-
+            iam_authz_enrichment_i8_empty_role_name_skipped_total is increasing in
+            {{ $labels.environment }}: Org & Membership I-8 is returning tenant_roles
+            items where role_name is an empty string (a partially-committed Catalog
+            role row). Each item is skipped — empty strings never reach
+            domain.MembershipContext.Roles or x-tenant-roles — but a user holding
+            only that role will be denied access as if they had no roles.
+            Check Catalog for role rows with a null or empty name.
+            Rate: {{ $value | humanize }}/s.
+          runbook: "docs/observability/runbooks.md#authzenrichmenti8emptyrolenameskipped"
+
+      # ── role_names backward-compat fallback active (ADR-0009 migration) ───────
+      # Fires when MembershipContext() used the flat role_names list because
+      # TenantRoles decoded as empty. A sustained rate means Org & Membership
+      # has not fully deployed the Option C object format or has rolled back.
+      # No access impact during the migration window — role_names carries the
+      # correct names. Clears once the sibling is fully deployed.
+      - alert: AuthzEnrichmentI8RoleNamesFallbackActive
+        expr: |
+          sum by (domain, service, environment) (
+            rate(iam_authz_enrichment_i8_role_names_fallback_total{domain="iam", service="iam-authz-enrichment"}[15m])
+          ) > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: iam-authz-enrichment I-8 role_names fallback active — Org & Membership may not be fully deployed on ADR-0009 Option C
+          description: >-
+            iam_authz_enrichment_i8_role_names_fallback_total is increasing in
+            {{ $labels.environment }}: MembershipContext() is using the backward-compat
+            role_names flat list because the tenant_roles object array decoded as
+            empty (sibling rollback or edge case). Roles are served correctly from
+            role_names so there is no access impact during the migration window.
+            If this persists after Org & Membership has fully deployed ADR-0009
+            Option C, investigate whether a Catalog edge case always sends an
+            empty roles array.
+            Rate: {{ $value | humanize }}/s.
+          runbook: "docs/observability/runbooks.md#authzenrichmenti8rolenamesfallbackactive"

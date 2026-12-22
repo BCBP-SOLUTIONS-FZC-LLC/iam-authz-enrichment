@@ -2,11 +2,12 @@
 #
 # Parallel flow:
 #
-#   validate-test ──────┐
-#   build-image ────────┤──► trivy ──────┐
-#                       │   smoke ───────┤──► pr-summary (PR events only)
-#                       └────────────────┤──► push       (push events only, needs quality too)
-#   validate-quality ───────────────────┘
+#   validate-test ──────────┐
+#   build-image ────────────┤──► trivy ──────┐
+#                           │   smoke ───────┤──► pr-summary (PR events only)
+#                           └────────────────┤──► push       (push events only)
+#   validate-quality ───────────────────────┤
+#   validate-dependencies (OWASP) ──────────┘
 #
 # build-image lints the Dockerfile (Hadolint + .dockerignore check) as its
 # first steps, before the expensive build — a lint failure never starts the
@@ -58,6 +59,15 @@ jobs:
   validate-quality:
     name: Validate / Quality
     uses: ./.github/workflows/validate-quality.yml
+    secrets: inherit
+
+  # ── runs in parallel with validate-test + validate-quality + build-image ─
+  # OWASP Dependency-Check on go.mod: second-opinion CVE scan complementing
+  # govulncheck (reachability) and Trivy (image). Blocks on CVSS >= 7.0.
+  # Needs NVD_API_KEY secret. Suppressions: config/dependency-check-suppressions.xml
+  validate-dependencies:
+    name: Validate / Dependencies
+    uses: ./.github/workflows/validate-dependencies.yml
     secrets: inherit
 
   # ── runs in parallel with validate-test + validate-quality ───────────────
@@ -247,7 +257,7 @@ jobs:
   pr-summary:
     name: PR summary
     runs-on: ubuntu-latest
-    needs: [validate-test, validate-quality, build-image, trivy, smoke]
+    needs: [validate-test, validate-quality, validate-dependencies, build-image, trivy, smoke]
     if: always() && github.event_name == 'pull_request'
     timeout-minutes: 5
     permissions:
@@ -274,7 +284,7 @@ jobs:
   push:
     name: Push image → GHCR
     runs-on: ubuntu-latest
-    needs: [validate-test, trivy, smoke, validate-quality]
+    needs: [validate-test, trivy, smoke, validate-quality, validate-dependencies]
     # main/master only: the Verify step accepts only a Sigstore certificate
     # issued for refs/heads/(main|master), so a feature-branch push would
     # build, push and sign an image and then fail verification. Feature

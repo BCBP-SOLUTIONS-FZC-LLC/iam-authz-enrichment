@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OWASP Dependency-Check suppressions for iam-authz-enrichment.
+
+  Every suppression MUST include:
+    <notes>owner: <team>, reason: <why>, expires: YYYY-MM-DD</notes>
+
+  Suppressions without an expiry will be flagged in PR review.
+  Remove entries once the dependency is upgraded or the CVE is confirmed
+  not applicable.
+
+  See: https://jeremylong.github.io/DependencyCheck/general/suppression.html
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+  <!--
+    Add suppressions here when a CVE is accepted with risk justification.
+    Example:
+    <suppress>
+      <notes>owner: platform-iam, reason: CVE-XXXX-YYYY is in test-only code path, expires: 2027-06-01</notes>
+      <cve>CVE-XXXX-YYYY</cve>
+    </suppress>
+  -->
+</suppressions>

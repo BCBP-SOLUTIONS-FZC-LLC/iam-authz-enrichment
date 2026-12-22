@@ -255,7 +255,8 @@ func run() error {
 	// The client's timeout is only a ceiling: Checker sets each I-8/I-14
 	// call's own deadline (ORG_MEMBERSHIP_TIMEOUT, or _COLD_TIMEOUT on a
 	// miss with no stale entry).
-	orgClient := orgmembership.New(cfg.OrgMembershipBaseURL, cfg.OrgMembershipColdTimeout, cfg.TenderACLBaseURL, cfg.TenderACLTimeout)
+	orgClient := orgmembership.New(cfg.OrgMembershipBaseURL, cfg.OrgMembershipColdTimeout, cfg.TenderACLBaseURL, cfg.TenderACLTimeout,
+		orgmembership.WithRecorder(recorder))
 
 	// 6. In-process policy state + usecase layer.
 	realmMap := usecase.NewRealmMap(cfg.RealmTenantMapSeed, cfg.RealmNegativeTTL)

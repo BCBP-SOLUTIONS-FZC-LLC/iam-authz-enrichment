@@ -46,6 +46,46 @@ const membershipStatusActive = "active"
 // own deny reason, DENY_MEMBER_SUSPENDED (§16 AE-51).
 const membershipStatusSuspended = "suspended"
 
+// ClientRecorder is the minimal Tier 3 metrics port the orgmembership adapter
+// needs for ADR-0009 Option C role-extraction observability (AE-55). It is
+// intentionally separate from usecase.Recorder (clean architecture: outbound
+// adapters must not import the usecase package). metrics.Recorder satisfies
+// this interface via duck typing; cmd/server passes the concrete recorder as a
+// ClientRecorder via WithRecorder.
+type ClientRecorder interface {
+	ObserveI8RoleNamesFallback()
+	ObserveI8EmptyRoleNameSkipped()
+}
+
+// clientStats is a nil-safe wrapper around the optional ClientRecorder.
+// Every call site can call its methods unconditionally; a nil recorder (the
+// default for tests that don't wire metrics) is a no-op.
+type clientStats struct{ r ClientRecorder }
+
+func (s clientStats) roleNamesFallback() {
+	if s.r != nil {
+		s.r.ObserveI8RoleNamesFallback()
+	}
+}
+
+func (s clientStats) emptyRoleNameSkipped() {
+	if s.r != nil {
+		s.r.ObserveI8EmptyRoleNameSkipped()
+	}
+}
+
+// Option configures a Client at construction time.
+type Option func(*Client)
+
+// WithRecorder attaches a ClientRecorder to the client so I-8 code paths can
+// emit Tier 3 metrics without importing usecase. Pass metrics.Recorder from
+// cmd/server's composition root. Without this option the client runs with a
+// nil recorder (all Observe* calls are no-ops), which is correct for tests
+// that don't exercise metrics.
+func WithRecorder(rec ClientRecorder) Option {
+	return func(c *Client) { c.stats = clientStats{r: rec} }
+}
+
 // Client calls the three sibling internal endpoints: I-8/I-14 against Org &
 // Membership, and I-12 against iam-tender-acl (ADR-0007 Wave 3 Phase 4 —
 // I-12 moved out of Org & Membership when tender_acl_entries was extracted
@@ -59,6 +99,8 @@ type Client struct {
 
 	tenderACLBaseURL string
 	tenderACLHTTP    *http.Client
+
+	stats clientStats
 }
 
 // New builds a Client. timeout is the ceiling on every Org & Membership call
@@ -68,14 +110,18 @@ type Client struct {
 // GetTenderACL (I-12), sized against iam-tender-acl's own TAC-4 SLO
 // (5ms cache-hit/20ms cache-miss) rather than reused from timeout, since the
 // two downstream services no longer share a latency profile.
-func New(baseURL string, timeout time.Duration, tenderACLBaseURL string, tenderACLTimeout time.Duration) *Client {
-	return &Client{
+func New(baseURL string, timeout time.Duration, tenderACLBaseURL string, tenderACLTimeout time.Duration, opts ...Option) *Client {
+	c := &Client{
 		baseURL: baseURL,
 		http:    instrumentedHTTPClient(timeout),
 
 		tenderACLBaseURL: tenderACLBaseURL,
 		tenderACLHTTP:    instrumentedHTTPClient(tenderACLTimeout),
 	}
+	for _, o := range opts {
+		o(c)
+	}
+	return c
 }
 
 // instrumentedHTTPClient matches iam-org-membership's httpx.NewClient:
@@ -123,6 +169,19 @@ type departmentDTO struct {
 	Level        string `json:"role_level"`
 }
 
+// tenantRoleDTO mirrors I-8's tenant_roles[] item shape (ADR-0009 Option C).
+// Only role_name flows into domain.MembershipContext.Roles and x-tenant-roles;
+// the other fields are present on the wire but not cached here.
+type tenantRoleDTO struct {
+	RoleID          string `json:"role_id"`
+	RoleName        string `json:"role_name"`
+	RoleDisplayName string `json:"role_display_name"`
+	// RequiresMFA is decoded from the wire but deliberately not forwarded to the
+	// domain or the MFA gate. §4.4 / AE-CACHE-2: the MFA freshness window comes
+	// exclusively from I-14 (GetMFAFreshness), never from I-8.
+	RequiresMFA bool `json:"requires_mfa"`
+}
+
 // membershipsResponse is I-8's full response. MFAFreshnessSeconds is present
 // on the wire but explicitly informational only — see §4.4. It must never
 // flow into any cached struct or into the MFA-freshness gate; the only field
@@ -134,8 +193,25 @@ type membershipsResponse struct {
 	// whatever its status (a suspended member gets 200, not 404), so this
 	// service must check it itself: only "active" grants anything (Core
 	// TM-9). See GetMemberships.
-	Status              string          `json:"status"`
-	Roles               []string        `json:"roles"`
+	Status string `json:"status"`
+	// TenantRoles is I-8's ADR-0009 Option C object array (JSON key "roles" —
+	// Org & Membership kept the key name for backward compatibility with
+	// consumers that have not yet migrated; only the element type changed from
+	// a plain string to a TenantRoleView object). role_name is the only field
+	// carried into domain.MembershipContext.Roles and x-tenant-roles.
+	TenantRoles []tenantRoleDTO `json:"roles"`
+	// RoleNames is Org & Membership's backward-compat flat []string
+	// (json:"role_names,omitempty", IAPI-5). It is populated from TenantRoles
+	// by the sibling and used here as a fallback: if TenantRoles decoded as
+	// an empty array (e.g. a Catalog edge case sends roles:[] alongside a
+	// populated role_names), RoleNames provides the flat names so no roles are
+	// silently lost during the migration window.
+	//
+	// Note: a sibling rollback that sends "roles":["tenant_admin"] as plain
+	// strings causes json.Decoder to return a type-mismatch decode error
+	// (ErrUnavailable) — that path is handled by §9.2 stale-if-error, not by
+	// this fallback.
+	RoleNames           []string        `json:"role_names,omitempty"`
 	Departments         []departmentDTO `json:"departments"`
 	Plan                string          `json:"plan"`
 	FeatureFlags        []string        `json:"feature_flags"`
@@ -151,10 +227,32 @@ type membershipsResponse struct {
 // MembershipContext converts the wire response to the domain type actually
 // cached under ae:ctx — always empty (never nil) list fields, per the §12
 // "empty array, never null" contract-test requirement.
-func (r membershipsResponse) MembershipContext() domain.MembershipContext {
+//
+// stats is called for two ADR-0009 Option C data-quality events (AE-55):
+// emptyRoleNameSkipped (once per role item with an empty name) and
+// roleNamesFallback (once per response that fell back to role_names).
+func (r membershipsResponse) MembershipContext(stats clientStats) domain.MembershipContext {
 	m := domain.NewMembershipContext()
-	if r.Roles != nil {
-		m.Roles = r.Roles
+	for _, role := range r.TenantRoles {
+		if role.RoleName == "" {
+			stats.emptyRoleNameSkipped()
+			continue
+		}
+		m.Roles = append(m.Roles, role.RoleName)
+	}
+	// Fallback: if TenantRoles decoded as an empty array but role_names is
+	// non-empty, the sibling sent an empty roles object array alongside the
+	// flat backward-compat list (Catalog edge case or partial deployment).
+	// Only fire the metric and copy role_names when there are actually names
+	// to recover; a user with zero Catalog role assignments produces empty
+	// on both sides and must not spuriously trigger the fallback metric.
+	if len(m.Roles) == 0 && len(r.RoleNames) > 0 {
+		stats.roleNamesFallback()
+		for _, name := range r.RoleNames {
+			if name != "" {
+				m.Roles = append(m.Roles, name)
+			}
+		}
 	}
 	for _, d := range r.Departments {
 		m.Departments = append(m.Departments, domain.Department{DepartmentID: d.DepartmentID, Level: d.Level})
@@ -211,7 +309,7 @@ func (c *Client) GetMemberships(ctx context.Context, tenant, user string) (domai
 		return domain.MembershipContext{}, domain.TenantContext{},
 			fmt.Errorf("%w: I-8 membership status %q is not active", ErrNotFound, resp.Status)
 	}
-	return resp.MembershipContext(), resp.TenantContext(), nil
+	return resp.MembershipContext(c.stats), resp.TenantContext(), nil
 }
 
 // GetTenderACL calls TAC-4 (formerly I-12) on iam-tender-acl: GET

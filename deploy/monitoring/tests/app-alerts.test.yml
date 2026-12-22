@@ -165,3 +165,47 @@ tests:
               description: "No iam-authz-enrichment pods have been scraped as healthy for 2 minutes. Every request behind Envoy's ext_authz filter depends on this service — this is a platform-wide outage, not a degradation. Check pod readiness: kubectl get pods -l app.kubernetes.io/name=iam-authz-enrichment"
               runbook: "docs/observability/runbooks.md#authzenrichmentdown"
               summary: "iam-authz-enrichment has no healthy instances"
+
+  # ADR-0009 Option C (AE-55): empty role_name items page after 15m sustained rate.
+  - interval: 1m
+    input_series:
+      - series: 'iam_authz_enrichment_i8_empty_role_name_skipped_total{domain="iam",service="iam-authz-enrichment",environment="prod"}'
+        values: '0+3x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthzEnrichmentI8EmptyRoleNameSkipped
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AuthzEnrichmentI8EmptyRoleNameSkipped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+              domain: iam
+              service: iam-authz-enrichment
+              environment: prod
+            exp_annotations:
+              summary: "iam-authz-enrichment I-8 response contains items with empty role_name — Catalog data-quality issue"
+              runbook: "docs/observability/runbooks.md#authzenrichmenti8emptyrolenameskipped"
+
+  # ADR-0009 Option C (AE-55): role_names fallback pages after 15m sustained rate.
+  - interval: 1m
+    input_series:
+      - series: 'iam_authz_enrichment_i8_role_names_fallback_total{domain="iam",service="iam-authz-enrichment",environment="staging"}'
+        values: '0+2x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthzEnrichmentI8RoleNamesFallbackActive
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AuthzEnrichmentI8RoleNamesFallbackActive
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+              domain: iam
+              service: iam-authz-enrichment
+              environment: staging
+            exp_annotations:
+              summary: "iam-authz-enrichment I-8 role_names fallback active — Org & Membership may not be fully deployed on ADR-0009 Option C"
+              runbook: "docs/observability/runbooks.md#authzenrichmenti8rolenamesfallbackactive"

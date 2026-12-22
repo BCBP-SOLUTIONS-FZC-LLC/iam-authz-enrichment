@@ -131,3 +131,33 @@ Read the DLQ copy (`aws sqs receive-message --queue-url <dlq-url> --message-attr
 **Meaning.** A message is sitting in a queue's DLQ. `AuthzEnrichmentDLQForwards` says one arrived; this says it is still there. It got there by a platform-events forward or, if a forward failed, by SQS's own redrive after the 5th receive.
 
 **Triage and mitigation.** As for `AuthzEnrichmentDLQForwards`. Never discard a DLQ message without understanding which eviction it carried.
+
+---
+
+## Data quality (ADR-0009 Option C, AE-55)
+
+### AuthzEnrichmentI8EmptyRoleNameSkipped
+
+**Meaning.** `iam_authz_enrichment_i8_empty_role_name_skipped_total` is nonzero: I-8's `tenant_roles[]` array contains items with an empty `role_name`. Each item is silently dropped — empty strings never reach `domain.MembershipContext.Roles` or `x-tenant-roles`. This signals a Catalog data-quality issue: a role row was inserted without a name (a partially-committed transaction or a migration defect).
+
+**Impact.** No crash. A user whose _only_ roles are empty-named will appear role-less and be denied access as if they were a plain member with no additional roles. Users who also hold named roles (e.g. `tenant_admin`) are unaffected.
+
+**Triage.**
+1. Because the counter has no tenant label (high-cardinality), correlate via traces: a Check span carrying `authz.i8_call` and a decision of `DENY_ROLE_INSUFFICIENT` for a user who should have roles points to the affected user.
+2. Query the Catalog roles table for rows where `role_name IS NULL OR role_name = ''`, scoped to the affected tenant.
+3. Verify that the user's membership in Org & Membership references the bad `role_id`.
+
+**Mitigate.** Backfill the empty `role_name` in Catalog. The next I-8 call for the affected user returns the correct name and the skip counter stops incrementing for them.
+
+---
+
+### AuthzEnrichmentI8RoleNamesFallbackActive
+
+**Meaning.** `iam_authz_enrichment_i8_role_names_fallback_total` is nonzero: `MembershipContext()` fell back to the backward-compat `role_names` flat list because the `tenant_roles` object array decoded as empty. This is expected during the ADR-0009 Option C migration window (a sibling that has not yet deployed the object format, or a sibling rollback). **No access impact** — `role_names` carries the correct names.
+
+**Triage.**
+1. Check Org & Membership's deployed version: `count by (version) (platform_build_info{service="iam-org-membership"})`. A pre-Option-C build sends `"roles": []` (empty object array) alongside a populated `"role_names": [...]` flat list.
+2. If the sibling _is_ fully deployed on Option C: investigate whether a Catalog edge case consistently produces an empty `tenant_roles` array for certain tenants (e.g. a tenant with zero role assignments). An empty `tenant_roles` with a populated `role_names` during Option C is unexpected and may indicate a Catalog query bug.
+3. This alert is expected to fire transiently during a sibling rolling deploy and should clear within 15 minutes of the deploy completing. It is safe to silence for the duration of a known Org & Membership deploy.
+
+**Mitigate.** Complete or roll forward the Org & Membership deploy. If the sibling is already fully deployed, raise a Catalog investigation ticket.
