@@ -380,4 +380,48 @@
     <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
   </suppress>
 
+
+  <!-- ── FP-CPE: xen0n/gosmopolitan matched as xen:xen hypervisor ──────────
+       gosmopolitan is a Go i18n linter (checks for locale-specific strings).
+       DC matched the "xen0n" author prefix to cpe:2.3:a:xen:xen, pulling in
+       Xen hypervisor CVEs. Completely unrelated. FP-TOOL: golangci-lint dep. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — gosmopolitan i18n linter matched as Xen hypervisor; CVE-2011-1763 is a Xen guest-escape CVE with zero relation to this Go linter; tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/xen0n/gosmopolitan.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: otelgrpc instrumentation matched as grpc:grpc ─────────────
+       go.opentelemetry.io/contrib/instrumentation/.../otelgrpc is the OTel
+       observability instrumentation wrapper for gRPC, not the core gRPC library.
+       DC matched the "grpc" fragment to cpe:2.3:a:grpc:grpc, same pattern as
+       googlecloudplatform/grpc-gcp-go above. The gRPC CVEs apply to gRPC core,
+       not this instrumentation adapter. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE — OTel gRPC instrumentation matched as grpc:grpc; CVEs are for gRPC core, not the OTel adapter; different codebase, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/go\.opentelemetry\.io/contrib/instrumentation.*otelgrpc.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-2023-44487|CVE-2017-8359|CVE-2023-33953|CVE-2026-33186|CVE-2020-7768|CVE-2017-7861|CVE-2017-9431|CVE-2017-7860</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: modernc.org/file matched as file:file ────────────────────
+       modernc.org/file is a Go POSIX file library. DC matched the name "file"
+       to cpe:2.3:a:file:file (the `file` UNIX command), pulling in CVEs for
+       the C tool. FP-TOOL: indirect dep of golangci-lint. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — modernc.org/file matched as UNIX `file` command; CVEs are for the C tool, not this Go library; tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/modernc\.org/file.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-BLD: modernc.org/sqlite matched as sqlite:sqlite ──────────────
+       modernc.org/sqlite is a pure-Go SQLite port. The C SQLite CVEs may
+       partially apply to this port, but this service has NO DATABASE (HLD §5.4):
+       no SQLite connection is ever established in production. The package is a
+       transitive dep of golangci-lint's toolchain, not in the production binary. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-BLD — no database (HLD §5.4); modernc.org/sqlite is tool-only (golangci-lint); never used in production path, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/modernc\.org/sqlite.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
+  </suppress>
+
 </suppressions>
