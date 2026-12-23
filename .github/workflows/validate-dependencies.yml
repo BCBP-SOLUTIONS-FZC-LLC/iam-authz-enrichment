@@ -1,0 +1,99 @@
+# Reusable workflow — OWASP Dependency-Check on iam-authz-enrichment's Go
+# module, the same scanner and the same rules as platform-gincommon and
+# commercial-billing's validate-dependencies.yml.
+#
+# Blocking on CVSS 7.0 or higher. Suppressions only through
+# config/dependency-check-suppressions.xml (reason, owner, expiry required).
+#
+# govulncheck (validate-quality.yml) and Trivy (ci.yml, release.yml) remain
+# the primary gates: Dependency-Check's Go analyzer is experimental, so this
+# is a second-opinion scan that catches CVEs govulncheck's reachability
+# analysis may not flag (e.g. vulnerabilities in test-only or init-only paths).
+#
+# Called by ci.yml (pull requests and pushes) and release.yml.
+# Needs the secret NVD_API_KEY: without it the scan fails by design.
+name: Validate / Dependencies
+
+"on":
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Git ref to check out (empty = the caller ref)'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+  GOPRIVATE: github.com/BCBP-SOLUTIONS-FZC-LLC/*
+  GONOSUMDB: github.com/BCBP-SOLUTIONS-FZC-LLC/*
+
+jobs:
+  dependency-scan:
+    name: dependency-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+          token: ${{ secrets.CI_REPO_READ_TOKEN || github.token }}
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.mod
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # The Dependency-Check Go analyzer runs `go list -json -m all`, which
+      # needs every module's go.mod downloaded — including private platform-*
+      # ones. `go mod download` fetches only direct build deps (Go >= 1.17),
+      # so `go list -m all` here warms the rest; the scan step then runs with
+      # GOPROXY=off. GO_PRIVATE_TOKEN is used in this step only, via a
+      # credential helper (never written to disk).
+      - name: Download modules (private module access)
+        env:
+          GO_PRIVATE_TOKEN: ${{ secrets.GO_PRIVATE_TOKEN }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: '!f() { test "$1" = get || exit 0; echo username=x-access-token; echo "password=${GO_PRIVATE_TOKEN}"; }; f'
+        run: |
+          set -euo pipefail
+          go mod download
+          go mod verify
+          go list -m all >/dev/null
+
+      - name: Cache the NVD data
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/dependency-check/data
+          key: nvd-${{ github.run_id }}
+          restore-keys: nvd-
+
+      - name: OWASP Dependency-Check
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          GOPROXY: 'off'
+        run: bash .github/scripts/dependency-check.sh
+
+      - name: Upload report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: dependency-check-report-${{ github.sha }}
+          path: target/dependency-check-report.*
+          if-no-files-found: ignore
+          retention-days: 30

@@ -82,7 +82,7 @@ func denyReason(resp *authv3.CheckResponse) string {
 func TestGoldenPath_Allow(t *testing.T) {
 	tenant, user := id("tenant-e2e-golden"), "golden-user"
 	org.setMembership(tenant, user, membershipFixture{
-		Roles:              []string{"tenant_admin"},
+		TenantRoles:        roleFixtures("tenant_admin"),
 		Departments:        []departmentFixture{{DepartmentID: "dept-1", Level: "reviewer"}},
 		Plan:               "pro",
 		FeatureFlags:       []string{"flag-a"},
@@ -120,7 +120,7 @@ func TestSuspendedMember_Deny(t *testing.T) {
 	tenant, user := id("tenant-e2e-suspended"), "suspended-user"
 	org.setMembership(tenant, user, membershipFixture{
 		Status:             "suspended",
-		Roles:              []string{"tenant_admin"},
+		TenantRoles:        roleFixtures("tenant_admin"),
 		Plan:               "pro",
 		SubscriptionStatus: "active",
 	})
@@ -142,8 +142,8 @@ func TestSuspendedMember_Deny(t *testing.T) {
 func TestReadOnlyTenant_DeniesWrite(t *testing.T) {
 	tenant, user := id("tenant-e2e-readonly"), "readonly-user"
 	org.setMembership(tenant, user, membershipFixture{
-		Roles:    []string{"tenant_admin"},
-		ReadOnly: true,
+		TenantRoles: roleFixtures("tenant_admin"),
+		ReadOnly:    true,
 	})
 
 	resp := doCheck(t, buildCheckRequest(t, user, tenant, 0, "POST", "/api/v1/tenders", nil))
@@ -159,7 +159,7 @@ func TestReadOnlyTenant_DeniesWrite(t *testing.T) {
 func TestReadOnlyTenant_ReactivateAllowed(t *testing.T) {
 	tenant, user := id("tenant-e2e-reactivate"), "reactivate-owner"
 	org.setMembership(tenant, user, membershipFixture{
-		Roles:              []string{"tenant_owner"},
+		TenantRoles:        roleFixtures("tenant_owner"),
 		SubscriptionStatus: "cancelled",
 		ReadOnly:           true,
 	})
@@ -186,7 +186,7 @@ func TestReadOnlyTenant_ReactivateAllowed(t *testing.T) {
 // going through the real queue.
 func TestRoleInsufficient_ThenEventDrivenGrant_Allows(t *testing.T) {
 	tenant, user := id("tenant-e2e-cache"), "cache-evict-user"
-	org.setMembership(tenant, user, membershipFixture{Roles: []string{"viewer"}})
+	org.setMembership(tenant, user, membershipFixture{TenantRoles: roleFixtures("viewer")})
 
 	req := buildCheckRequest(t, user, tenant, 0, "POST", "/api/v1/departments/memberships",
 		map[string]string{"policy_action": "manage_department_memberships"})
@@ -197,7 +197,7 @@ func TestRoleInsufficient_ThenEventDrivenGrant_Allows(t *testing.T) {
 
 	// Grant tenant_admin in the fake upstream, then tell this service via
 	// the real event bus — not by calling Invalidator directly.
-	org.setMembership(tenant, user, membershipFixture{Roles: []string{"tenant_admin"}})
+	org.setMembership(tenant, user, membershipFixture{TenantRoles: roleFixtures("tenant_admin")})
 	sendEvent(t, "membership-authz-q", "DepartmentMembershipGranted", tenant, map[string]string{"user_id": user})
 
 	eventually(t, 15*time.Second, func() bool {
@@ -210,7 +210,7 @@ func TestRoleInsufficient_ThenEventDrivenGrant_Allows(t *testing.T) {
 // the MFA-freshness gate" walkthrough.
 func TestMFAFreshness_FreshAllowsStaleDenies(t *testing.T) {
 	tenant, user := id("tenant-e2e-mfa"), "mfa-user"
-	org.setMembership(tenant, user, membershipFixture{Roles: []string{"tenant_admin"}})
+	org.setMembership(tenant, user, membershipFixture{TenantRoles: roleFixtures("tenant_admin")})
 	org.setMFAFreshness(tenant, 300)
 
 	ext := map[string]string{"required_department_level": "approver"}
@@ -242,9 +242,9 @@ func TestMFAFreshness_FreshAllowsStaleDenies(t *testing.T) {
 // real SQS instead of by hand.
 func TestTenderACLOverlay_FullFlow(t *testing.T) {
 	tenant := id("tenant-e2e-tender")
-	org.setMembership(tenant, "unrestricted-user", membershipFixture{Roles: []string{"tenant_admin"}})
-	org.setMembership(tenant, "insufficient-user", membershipFixture{Roles: []string{"tenant_admin"}})
-	org.setMembership(tenant, "sufficient-user", membershipFixture{Roles: []string{"tenant_admin"}})
+	org.setMembership(tenant, "unrestricted-user", membershipFixture{TenantRoles: roleFixtures("tenant_admin")})
+	org.setMembership(tenant, "insufficient-user", membershipFixture{TenantRoles: roleFixtures("tenant_admin")})
+	org.setMembership(tenant, "sufficient-user", membershipFixture{TenantRoles: roleFixtures("tenant_admin")})
 
 	ext := map[string]string{"required_access_level": "view"}
 

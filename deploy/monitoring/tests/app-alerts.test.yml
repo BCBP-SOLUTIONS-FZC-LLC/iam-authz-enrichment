@@ -165,3 +165,49 @@ tests:
               description: "No iam-authz-enrichment pods have been scraped as healthy for 2 minutes. Every request behind Envoy's ext_authz filter depends on this service — this is a platform-wide outage, not a degradation. Check pod readiness: kubectl get pods -l app.kubernetes.io/name=iam-authz-enrichment"
               runbook: "docs/observability/runbooks.md#authzenrichmentdown"
               summary: "iam-authz-enrichment has no healthy instances"
+
+  # ADR-0009 Option C (AE-55): empty role_name items page after 15m sustained rate.
+  - interval: 1m
+    input_series:
+      - series: 'iam_authz_enrichment_i8_empty_role_name_skipped_total{domain="iam",service="iam-authz-enrichment",environment="prod"}'
+        values: '0+3x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthzEnrichmentI8EmptyRoleNameSkipped
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AuthzEnrichmentI8EmptyRoleNameSkipped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+              domain: iam
+              service: iam-authz-enrichment
+              environment: prod
+            exp_annotations:
+              summary: "iam-authz-enrichment I-8 response contains items with empty role_name — Catalog data-quality issue"
+              description: "iam_authz_enrichment_i8_empty_role_name_skipped_total is increasing in prod: Org & Membership I-8 is returning tenant_roles items where role_name is an empty string (a partially-committed Catalog role row). Each item is skipped — empty strings never reach domain.MembershipContext.Roles or x-tenant-roles — but a user holding only that role will be denied access as if they had no roles. Check Catalog for role rows with a null or empty name. Rate: 50m/s."
+              runbook: "docs/observability/runbooks.md#authzenrichmenti8emptyrolenameskipped"
+
+  # ADR-0009 Option C (AE-55): role_names fallback pages after 15m sustained rate.
+  - interval: 1m
+    input_series:
+      - series: 'iam_authz_enrichment_i8_role_names_fallback_total{domain="iam",service="iam-authz-enrichment",environment="staging"}'
+        values: '0+2x30'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: AuthzEnrichmentI8RoleNamesFallbackActive
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AuthzEnrichmentI8RoleNamesFallbackActive
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              team: platform
+              domain: iam
+              service: iam-authz-enrichment
+              environment: staging
+            exp_annotations:
+              summary: "iam-authz-enrichment I-8 role_names fallback active — Org & Membership may not be fully deployed on ADR-0009 Option C"
+              description: "iam_authz_enrichment_i8_role_names_fallback_total is increasing in staging: MembershipContext() is using the backward-compat role_names flat list because the tenant_roles object array decoded as empty (sibling rollback or edge case). Roles are served correctly from role_names so there is no access impact during the migration window. If this persists after Org & Membership has fully deployed ADR-0009 Option C, investigate whether a Catalog edge case always sends an empty roles array. Rate: 33.33m/s."
+              runbook: "docs/observability/runbooks.md#authzenrichmenti8rolenamesfallbackactive"

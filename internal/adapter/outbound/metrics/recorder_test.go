@@ -219,3 +219,24 @@ func TestObserveEvictionError_ByEvent(t *testing.T) {
 	assert.Equal(t, float64(2), testutil.ToFloat64(r.evictionErrors.WithLabelValues("membership_revoked")))
 	assert.Equal(t, float64(1), testutil.ToFloat64(r.evictionErrors.WithLabelValues("user_deleted")))
 }
+
+// ADR-0009 Option C (AE-55) — role extraction data-quality signals.
+
+func TestObserveI8RoleNamesFallback(t *testing.T) {
+	t.Parallel()
+	r := newTestRecorder(t)
+
+	r.ObserveI8RoleNamesFallback()
+	r.ObserveI8RoleNamesFallback()
+
+	assert.Equal(t, float64(2), testutil.ToFloat64(r.i8RoleNamesFallbackTotal))
+}
+
+func TestObserveI8EmptyRoleNameSkipped(t *testing.T) {
+	t.Parallel()
+	r := newTestRecorder(t)
+
+	r.ObserveI8EmptyRoleNameSkipped()
+
+	assert.Equal(t, float64(1), testutil.ToFloat64(r.i8EmptyRoleNameSkippedTotal))
+}

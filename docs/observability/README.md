@@ -50,7 +50,7 @@ Trace resources carry the same values as `service.name`, `service.namespace` and
 |---|---|---|---|
 | 1 — platform-shared | `platform_*` | The libraries. This service builds none of them itself. | see [inventory](metric-registry.md) |
 | 2 — IAM domain-shared | `iam_*` | — | 0. None of the registry's `iam_*` concepts apply to a stateless decision point. |
-| 3 — service-specific | `iam_authz_enrichment_*` | `gincommon.NewCounterVec` / `NewCounter` / `NewHistogramVec` in `recorder.go`, which validate the `iam_authz_enrichment_` prefix, the `_total`/`_seconds` suffixes and the prohibited labels, and inject the identity | 12 |
+| 3 — service-specific | `iam_authz_enrichment_*` | `gincommon.NewCounterVec` / `NewCounter` / `NewHistogramVec` in `recorder.go`, which validate the `iam_authz_enrichment_` prefix, the `_total`/`_seconds` suffixes and the prohibited labels, and inject the identity | 18 |
 
 Label **values** stay inside the registry vocabulary:
 

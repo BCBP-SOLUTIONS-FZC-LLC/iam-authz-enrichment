@@ -77,6 +77,9 @@ type Recorder struct {
 	tac4ErrorsTotal       gincommon.Counter
 	evictionErrors        *gincommon.CounterVec
 	cacheGuardErrors      *gincommon.CounterVec
+	// ADR-0009 Option C (AE-55): role extraction observability.
+	i8RoleNamesFallbackTotal    gincommon.Counter
+	i8EmptyRoleNameSkippedTotal gincommon.Counter
 }
 
 // latencyBuckets is 0.5ms .. ~16s (16 exponential buckets, factor 2) —
@@ -142,6 +145,11 @@ func New(reg gincommon.Registerer) (*Recorder, error) {
 			"Best-effort cache eviction failures, by event (membership_revoked, user_deleted, tenant_offboarded_restricted, tenant_offboarded_realm). A nonzero rate means evicted entries may persist until their TTL or the next pod restart.", "event"),
 		cacheGuardErrors: b.counterVec("iam_authz_enrichment_cache_guard_errors_total",
 			"Cache write-guard failures (LLD §16 AE-51), by op: gen_read (an ae:gen/ae:tgen token could not be read, so the matching cache write was skipped) or guarded_write (a guarded cache write failed). A sustained rate means caching has stopped and every miss reaches Org & Membership or iam-tender-acl.", "op"),
+		// ADR-0009 Option C (AE-55) — role extraction data-quality signals.
+		i8RoleNamesFallbackTotal: b.counter("iam_authz_enrichment_i8_role_names_fallback_total",
+			"Total I-8 responses where the backward-compat role_names flat list was used because TenantRoles decoded as empty (ADR-0009 Option C migration window: a sibling rollback or edge case sent an empty roles object array). A sustained rate means Org & Membership is not fully deployed on the Option C object format."),
+		i8EmptyRoleNameSkippedTotal: b.counter("iam_authz_enrichment_i8_empty_role_name_skipped_total",
+			"Total tenant_roles items skipped because role_name was an empty string (Catalog data-quality: a partially-committed role row). Each increment is one skipped item within one I-8 response, not one I-8 call. A nonzero rate means Catalog has at least one role row without a name and ADR-0009 Option C is surfacing it."),
 	}
 	if err := errors.Join(b.errs...); err != nil {
 		return nil, fmt.Errorf("register iam_authz_enrichment metrics: %w", err)
@@ -236,3 +244,14 @@ func (r *Recorder) ObserveDecisionLatency(d time.Duration) {
 }
 
 func (r *Recorder) ObserveResidencyUnknown() { r.residencyUnknownTotal.Inc() }
+
+// ObserveI8RoleNamesFallback records one I-8 response that fell back to
+// role_names (the backward-compat flat list) because tenant_roles decoded
+// as empty (ADR-0009 Option C, AE-55). Satisfies orgmembership.ClientRecorder.
+func (r *Recorder) ObserveI8RoleNamesFallback() { r.i8RoleNamesFallbackTotal.Inc() }
+
+// ObserveI8EmptyRoleNameSkipped records one tenant_roles item that was
+// dropped because its role_name was empty (Catalog data-quality guard,
+// AE-55). Called once per skipped item, not once per I-8 response.
+// Satisfies orgmembership.ClientRecorder.
+func (r *Recorder) ObserveI8EmptyRoleNameSkipped() { r.i8EmptyRoleNameSkippedTotal.Inc() }

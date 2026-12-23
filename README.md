@@ -3,7 +3,7 @@
 Real-time authorization decisions for the platform: enriches every authenticated request with tenant, role, and permission context via a low-latency, cache-backed policy engine.
 
 **Repository:** `github.com/BCBP-SOLUTIONS-FZC-LLC/iam-authz-enrichment`
-**Module:** Go 1.26.11+ · private module · stateless, 5–20 replicas, HPA on RPS · **no database**
+**Module:** Go 1.27.5+ · private module · stateless, 5–20 replicas, HPA on RPS · **no database**
 
 See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the full layer model, request-flow/cache/event/failure-handling diagrams, and the threat model.
 
@@ -75,6 +75,8 @@ x-tenant-id  x-user-id  x-departments  x-tenant-roles  x-plan  x-feature-flags  
 ```
 
 `x-departments` is `department_id:level` pairs, comma-joined. `x-tenant-roles` and `x-feature-flags` are comma-joined lists. `x-residency-mode` is always server-computed (`"standard"` or `"strict"`) — never read from the inbound request (CD-37 / LLD §16 AE-40). `x-feature-flags` includes a server-side `"read_only"` sentinel appended when the tenant's subscription is cancelled-grace.
+
+`x-tenant-roles` values are dynamic role names from Catalog (ADR-0009 Option C, LLD §16 AE-55). The derived `"member"` role is always the first value for every active non-automation member (Org & Membership TR-7). Platform defaults (`tenant_owner`, `tenant_admin`, `tender_admin`, `director`, `managing_director`) are stable; tenants may add custom role names (e.g. `vp_finance`) that also appear. Downstream services must not error on unknown role names.
 
 **On Deny**, `DeniedHttpResponse` is mapped to 401/403/503 and carries an RFC 9457 `application/problem+json` body: `type` is the platform type for the status (`platform/unauthorized`, `platform/forbidden`, `platform/service-unavailable`) and `errorCode` is the `DenyReason` (see [`ARCHITECTURE.md` §Request flow](ARCHITECTURE.md#request-flow) for the full precedence table; body shape in LLD §17). The bare reason is also the gRPC status message.
 
@@ -201,9 +203,9 @@ Unit tests are co-located with their source (`*_test.go` next to the file under 
 
 | Library | Version | Purpose |
 |---------|---------|---------|
-| `platform-gincommon/v2` | v2.7.0 | zap logger, gRPC observability interceptors (error-sanitizer → panic-recovery → request-id → tracing → metrics → logging; non-status handler errors sanitized to `Internal "internal server error"`, never leaking error text to gRPC clients) + `RegisterKnownMethods`, Gin observability middlewares (`/healthz`/`/readyz`), health handler, `InitTracingWithConfig`, `MetricsHandler` (`/metrics`), Tier 3 metric constructors (`NewCounterVec`/`NewCounter`/`NewHistogramVec`, registry-validated), `NewTracer`/`NewSpanTracer`/`InjectTraceContext` — the only OTel/Prometheus entry points, same as iam-org-membership. **RFC 9457 Problem Details**: `pkg/problem` + `gincommon.AbortWithProblem` are the sole HTTP error boundary for all management-surface errors; `Content-Type: application/problem+json` on all 4xx/5xx responses from `/readyz`, `/asyncapi`, and `docsAuthMiddleware` |
-| `platform-events/v2` | v2.3.0 | SQS consumer loop (`LoadSQS` / `NewSQSConsumerWithClient` / `Envelope[T]`), Glue decoding (`GlueDecodeCodec`), `InitMetrics`, SNS/outbox config (`LoadSNS` / `LoadOutbox` / `RunnerConfigFromEnv`) matching iam-user-profile / iam-org-membership. **No publisher or runner**: this service consumes only (HLD §5.4); `cmd/server` skips `NewSNSPublisher` / `outbox.ApplySchema` / `NewRunner`. Dedup is `Envelope.ID` via `skipDuplicate` / `ackUnknown`; store is Valkey `SET NX` (no `processed_events` table) |
-| `platform-pgcommon/v2` | v2.0.2 | DSN/pool config (`ConfigFromEnv`), Zap logger adapter, query tracer (`gincommon.NewSpanTracer`), `pgmetrics.InitWithIdentity` — same wiring as iam-user-profile / iam-org-membership. v2.0.2: database spans now emit `SpanKindClient` per OTel semantic conventions (was `SpanKindInternal`). **No live pool**: this service has no schema (HLD §5.4); `cmd/server` loads `PoolConfig` then skips `NewPool` / migrate / outbox |
+| `platform-gincommon/v2` | v2.13.0 | zap logger, gRPC observability interceptors (error-sanitizer → panic-recovery → request-id → tracing → metrics → logging; non-status handler errors sanitized to `Internal "internal server error"`, never leaking error text to gRPC clients) + `RegisterKnownMethods`, Gin observability middlewares (`/healthz`/`/readyz`), health handler, `InitTracingWithConfig`, `MetricsHandler` (`/metrics`), Tier 3 metric constructors (`NewCounterVec`/`NewCounter`/`NewHistogramVec`, registry-validated), `NewTracer`/`NewSpanTracer`/`InjectTraceContext` — the only OTel/Prometheus entry points, same as iam-org-membership. **RFC 9457 Problem Details**: `pkg/problem` + `gincommon.AbortWithProblem` are the sole HTTP error boundary for all management-surface errors; `Content-Type: application/problem+json` on all 4xx/5xx responses from `/readyz`, `/asyncapi`, and `docsAuthMiddleware` |
+| `platform-events/v2` | v2.7.0 | SQS consumer loop (`LoadSQS` / `NewSQSConsumerWithClient` / `Envelope[T]`), Glue decoding (`GlueDecodeCodec`), `InitMetrics`, SNS/outbox config (`LoadSNS` / `LoadOutbox` / `RunnerConfigFromEnv`) matching iam-user-profile / iam-org-membership. **No publisher or runner**: this service consumes only (HLD §5.4); `cmd/server` skips `NewSNSPublisher` / `outbox.ApplySchema` / `NewRunner`. Dedup is `Envelope.ID` via `skipDuplicate` / `ackUnknown`; store is Valkey `SET NX` (no `processed_events` table) |
+| `platform-pgcommon/v2` | v2.2.1 | DSN/pool config (`ConfigFromEnv`), Zap logger adapter, query tracer (`gincommon.NewSpanTracer`), `pgmetrics.InitWithIdentity` — same wiring as iam-user-profile / iam-org-membership. v2.0.2: database spans now emit `SpanKindClient` per OTel semantic conventions (was `SpanKindInternal`). **No live pool**: this service has no schema (HLD §5.4); `cmd/server` loads `PoolConfig` then skips `NewPool` / migrate / outbox |
 | `go-redis/v9` | v9.24.1 | Valkey/Redis client — the only non-platform library with a significant version; import path `github.com/redis/go-redis/v9` |
 
 ---
@@ -321,7 +323,7 @@ No other service calls this service directly. There is no REST or HTTP business 
 
 ### Prerequisites
 
-- Go 1.26.11+
+- Go 1.27.5+
 - Docker (for `make docker-up` — Valkey + floci SQS, plus floci-ui, a web console for floci)
 - SSH key or `GO_PRIVATE_TOKEN` registered for `github.com/BCBP-SOLUTIONS-FZC-LLC` (for `platform-gincommon`/`platform-events`/`platform-pgcommon`)
 
@@ -405,7 +407,11 @@ mkdir -p mockorg/api/v1/internal/users/alice
 cat > mockorg/api/v1/internal/users/alice/memberships <<'EOF'
 {
   "status": "active",
-  "roles": ["tenant_admin"],
+  "roles": [
+    {"role_id": "11111111-1111-1111-1111-111111111111", "role_name": "member",       "role_display_name": "Member",       "requires_mfa": false},
+    {"role_id": "22222222-2222-2222-2222-222222222222", "role_name": "tenant_admin", "role_display_name": "Tenant Admin", "requires_mfa": true}
+  ],
+  "role_names": ["member", "tenant_admin"],
   "departments": [{"department_id": "fd72f513-45f0-46ca-a1ed-9183be72484c", "role_level": "reviewer"}],
   "plan": "pro",
   "feature_flags": ["flag-a"],
@@ -427,7 +433,7 @@ ORG_MEMBERSHIP_BASE_URL=http://localhost:8081 ORG_MEMBERSHIP_TIMEOUT=2s \
 TENDER_ACL_BASE_URL=http://localhost:8081 TENDER_ACL_TIMEOUT=2s make run
 ```
 
-Re-running the same `grpcurl`/`grpcui` `Check` call from above (`sub: "alice"`, `tenant_id: "tenant-acme"`) now returns `okResponse` with all seven headers (`x-tenant-id: tenant-acme`, `x-user-id: alice`, `x-departments: fd72f513-45f0-46ca-a1ed-9183be72484c:reviewer`, `x-tenant-roles: tenant_admin`, `x-plan: pro`, `x-feature-flags: flag-a`, `x-residency-mode: standard`) instead of a denial. `department_id` is a UUID here to match the real Org & Membership schema (`departments.id`) — this service passes whatever string the sibling sends straight through as `<department_id>:<level>` (`internal/usecase/check.go`'s `buildHeaders`) without interpreting its format, so the mock could use any string, but a UUID is what production actually looks like.
+Re-running the same `grpcurl`/`grpcui` `Check` call from above (`sub: "alice"`, `tenant_id: "tenant-acme"`) now returns `okResponse` with all seven headers (`x-tenant-id: tenant-acme`, `x-user-id: alice`, `x-departments: fd72f513-45f0-46ca-a1ed-9183be72484c:reviewer`, `x-tenant-roles: member,tenant_admin`, `x-plan: pro`, `x-feature-flags: flag-a`, `x-residency-mode: standard`) instead of a denial. `department_id` is a UUID here to match the real Org & Membership schema (`departments.id`) — this service passes whatever string the sibling sends straight through as `<department_id>:<level>` (`internal/usecase/check.go`'s `buildHeaders`) without interpreting its format, so the mock could use any string, but a UUID is what production actually looks like.
 
 From there, edit the JSON file (or the request) to exercise other branches of §3.1 without touching any code:
 - A `sub` with no matching file → 404 → `DENY_UNRESOLVABLE_SUBJECT`.
@@ -700,11 +706,12 @@ Hard invariants — see [`ARCHITECTURE.md` §Threat model](ARCHITECTURE.md#threa
 `.github/workflows/ci.yml`:
 
 - **validate-test** — two parallel jobs, each with its own real Valkey/LocalStack service containers: `test` (unit `-race`+coverage, gated by `.github/scripts/coverage-gate.sh` at 100%, plus integration) and `e2e` (builds the binary, then runs it over a real gRPC connection). `ci.yml`'s downstream jobs (`smoke`/`trivy`) gate on the whole `validate-test` workflow, so both must pass.
-- **validate-quality** — `fmt-check`, `vet`, `lint`, `arch-lint`, `mod-verify`, `vuln-check`.
+- **validate-quality** — `fmt-check`, `vet`, `lint`, `arch-lint`, `mod-verify`, `vuln-check` (govulncheck, `0 reachable`), observability/database/events/image-pin routing lints, metric naming + registry checks.
+- **validate-dependencies** — OWASP Dependency-Check CLI v12.1.3 (SHA-256 pinned) on `go.mod`, blocking on CVSS ≥ 7.0. Runs in parallel with `validate-quality`. Needs the `NVD_API_KEY` secret. Suppressions: `config/dependency-check-suppressions.xml` (owner + reason + expiry required). Complements govulncheck (reachability) and Trivy (image CVEs) — DC's Go analyzer covers CVEs in dependencies not reachable from production call graphs.
 - **build-image** — Hadolint + Docker build-to-cache (no local load), using the `GO_PRIVATE_TOKEN` secret for `platform-*` module resolution. `trivy` and `smoke` each restore their own copy from the GHA/registry cache rather than sharing a loaded image across jobs.
 - **trivy** — CVE scan (fails on CRITICAL/HIGH/UNKNOWN), SARIF upload to the Security tab (best-effort — doesn't fail if GitHub Advanced Security isn't enabled), and a CycloneDX SBOM artifact.
 - **smoke** — the liveness smoke test (`.github/scripts/smoke-tests.sh`) against the built image.
-- **pr-summary** — posts/updates one status comment on pull requests once `validate-test`/`validate-quality`/`build-image`/`trivy`/`smoke` finish.
+- **pr-summary** — posts/updates one status comment on pull requests once `validate-test`/`validate-quality`/`validate-dependencies`/`build-image`/`trivy`/`smoke` finish.
 - **push** — on push to `main`/`master` only: builds (with SBOM + provenance attestations), pushes to `ghcr.io/bcbp-solutions-fzc-llc/iam-authz-enrichment`, and signs the image with Cosign (keyless, via Sigstore OIDC — no signing key to manage). Verify a published image with:
   ```sh
   cosign verify --certificate-identity-regexp "^https://github\.com/BCBP-SOLUTIONS-FZC-LLC/iam-authz-enrichment/.github/workflows/.*@refs/heads/(main|master)$" \
@@ -716,7 +723,7 @@ Hard invariants — see [`ARCHITECTURE.md` §Threat model](ARCHITECTURE.md#threa
 
 Pushing a `v*` tag triggers `.github/workflows/release.yml` — validate → build (CHANGELOG gate + 5-platform binaries) → docker (semver-tagged image, CVE scan, SBOM, SLSA provenance, Cosign sign) → deploy-gate (live Helm deploy + health check, auto-rollback) → publish (GitHub Release with everything attached). See [`CONTRIBUTING.md` § Deployment](CONTRIBUTING.md#deployment) for the full pipeline, required secrets, and the gRPC-specific health query.
 
-`validate-test`/`validate-quality` live in `.github/workflows/validate-test.yml`/`validate-quality.yml` (reusable workflows) so `ci.yml` and `release.yml` share exactly one definition of each gate.
+`validate-test`/`validate-quality`/`validate-dependencies` live in their own reusable workflows so `ci.yml` and `release.yml` share exactly one definition of each gate.
 
 ---
 

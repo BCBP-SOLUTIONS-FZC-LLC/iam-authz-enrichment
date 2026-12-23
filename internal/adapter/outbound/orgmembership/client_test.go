@@ -56,7 +56,7 @@ func TestGetMemberships_FullResponse_DecodesCorrectly(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"status": "active",
-			"roles": ["tenant_admin"],
+			"roles": [{"role_id": "11111111-1111-1111-1111-111111111111", "role_name": "tenant_admin", "role_display_name": "Tenant Admin", "requires_mfa": true}],
 			"departments": [{"department_id": "eng", "role_level": "approver"}],
 			"plan": "enterprise",
 			"feature_flags": ["flag-a", "flag-b"],
@@ -75,6 +75,493 @@ func TestGetMemberships_FullResponse_DecodesCorrectly(t *testing.T) {
 	assert.Equal(t, []domain.Department{{DepartmentID: "eng", Level: "approver"}}, membership.Departments)
 	assert.Equal(t, "enterprise", tenantCtx.Plan)
 	assert.Equal(t, []string{"flag-a", "flag-b"}, tenantCtx.FeatureFlags)
+}
+
+// ADR-0009 Option C: role_name is extracted from tenant_roles objects; unknown
+// custom role names appear in x-tenant-roles and are passed through unchanged.
+func TestGetMemberships_CustomRoles_RoleNameExtracted(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{"role_id": "11111111-1111-1111-1111-111111111111", "role_name": "tenant_admin", "role_display_name": "Tenant Admin", "requires_mfa": true},
+				{"role_id": "22222222-2222-2222-2222-222222222222", "role_name": "director", "role_display_name": "Director", "requires_mfa": true}
+			],
+			"departments": [],
+			"plan": "enterprise",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tenant_admin", "director"}, membership.Roles)
+}
+
+// ADR-0009 Option C — all five platform default role names are present on the
+// wire as tenant_roles objects; all five must appear in domain.MembershipContext.Roles.
+func TestGetMemberships_AllPlatformDefaultRoles_AllExtracted(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{"role_id": "11111111-1111-1111-1111-111111111111", "role_name": "tenant_owner",      "role_display_name": "Tenant Owner",      "requires_mfa": true},
+				{"role_id": "22222222-2222-2222-2222-222222222222", "role_name": "tenant_admin",      "role_display_name": "Tenant Admin",      "requires_mfa": true},
+				{"role_id": "33333333-3333-3333-3333-333333333333", "role_name": "tender_admin",      "role_display_name": "Tender Admin",      "requires_mfa": false},
+				{"role_id": "44444444-4444-4444-4444-444444444444", "role_name": "director",          "role_display_name": "Director",          "requires_mfa": true},
+				{"role_id": "55555555-5555-5555-5555-555555555555", "role_name": "managing_director", "role_display_name": "Managing Director", "requires_mfa": true}
+			],
+			"departments": [],
+			"plan": "enterprise",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t,
+		[]string{"tenant_owner", "tenant_admin", "tender_admin", "director", "managing_director"},
+		membership.Roles)
+}
+
+// ADR-0009 Option C: tenant_roles insertion order is preserved in the domain
+// slice (wire order → x-tenant-roles order).
+func TestGetMemberships_TenantRoles_InsertionOrderPreserved(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{"role_id": "aa", "role_name": "vp_finance",    "role_display_name": "VP Finance",    "requires_mfa": false},
+				{"role_id": "bb", "role_name": "tenant_admin",  "role_display_name": "Tenant Admin",  "requires_mfa": true},
+				{"role_id": "cc", "role_name": "regional_head", "role_display_name": "Regional Head", "requires_mfa": false}
+			],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"vp_finance", "tenant_admin", "regional_head"}, membership.Roles,
+		"wire order must be preserved — x-tenant-roles comma-join depends on it")
+}
+
+// ADR-0009 Option C: an explicit empty tenant_roles array must still produce a
+// non-nil domain Roles slice (§12 "empty array, never null" contract).
+func TestGetMemberships_EmptyTenantRolesArray_RolesNeverNull(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.NotNil(t, membership.Roles, "empty tenant_roles array must yield a non-nil Roles slice")
+	assert.Empty(t, membership.Roles)
+}
+
+// ADR-0009 Option C: a user may hold only tenant-defined custom roles with no
+// platform defaults; all must be extracted verbatim.
+func TestGetMemberships_OnlyCustomRoles_Extracted(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{"role_id": "aa", "role_name": "cfo",          "role_display_name": "CFO",           "requires_mfa": true},
+				{"role_id": "bb", "role_name": "regional_head","role_display_name": "Regional Head",  "requires_mfa": false},
+				{"role_id": "cc", "role_name": "vp_finance",   "role_display_name": "VP Finance",    "requires_mfa": false}
+			],
+			"departments": [],
+			"plan": "enterprise",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cfo", "regional_head", "vp_finance"}, membership.Roles)
+}
+
+// ADR-0009 Option C: role_id, role_display_name and requires_mfa are present
+// on the wire but must NOT appear in domain.MembershipContext.Roles — only
+// role_name flows into the domain.
+func TestGetMemberships_TenantRoles_NonRoleNameFields_NotInDomain(t *testing.T) {
+	t.Parallel()
+	const roleID = "deadbeef-dead-beef-dead-beefdeadbeef"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [{"role_id": "` + roleID + `", "role_name": "tenant_admin", "role_display_name": "Tenant Admin", "requires_mfa": true}],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"tenant_admin"}, membership.Roles)
+	for _, r := range membership.Roles {
+		assert.NotContains(t, r, roleID, "role_id must never appear in domain.Roles")
+		assert.NotContains(t, r, "Tenant Admin", "role_display_name must never appear in domain.Roles")
+		assert.NotContains(t, r, "true", "requires_mfa must never appear in domain.Roles")
+	}
+}
+
+// ADR-0009 Option C: role_name is extracted regardless of requires_mfa value;
+// a role that does not require MFA is still a valid role.
+func TestGetMemberships_TenantRoles_RequiresMFAFalse_StillExtracted(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{"role_id": "aa", "role_name": "tender_admin", "role_display_name": "Tender Admin", "requires_mfa": false},
+				{"role_id": "bb", "role_name": "vp_finance",   "role_display_name": "VP Finance",   "requires_mfa": false}
+			],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tender_admin", "vp_finance"}, membership.Roles)
+}
+
+// ADR-0009 Option C: a tenant_roles item whose role_name is an empty string
+// (a Catalog bug or partially-committed row) must be silently skipped —
+// an empty string must never appear in domain.Roles or x-tenant-roles.
+func TestGetMemberships_TenantRoles_EmptyRoleName_Skipped(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{"role_id": "aa", "role_name": "tenant_admin", "role_display_name": "Tenant Admin", "requires_mfa": true},
+				{"role_id": "bb", "role_name": "",             "role_display_name": "Ghost Role",   "requires_mfa": false},
+				{"role_id": "cc", "role_name": "director",     "role_display_name": "Director",     "requires_mfa": true}
+			],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tenant_admin", "director"}, membership.Roles,
+		"empty role_name must be silently skipped — it must not appear in domain.Roles or x-tenant-roles")
+	for _, r := range membership.Roles {
+		assert.NotEmpty(t, r, "domain.Roles must never contain an empty string")
+	}
+}
+
+// ADR-0009 Option C: tenant_roles items with unknown extra fields (e.g. a
+// future "permissions" key) must be tolerated — forward-compat wire tolerance.
+func TestGetMemberships_TenantRoles_UnknownExtraFields_Tolerated(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{
+					"role_id": "aa",
+					"role_name": "tenant_admin",
+					"role_display_name": "Tenant Admin",
+					"requires_mfa": true,
+					"future_field": "some_value",
+					"permissions": ["read", "write"]
+				}
+			],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tenant_admin"}, membership.Roles)
+}
+
+// spyRecorder implements orgmembership.ClientRecorder and counts each call, so
+// tests can assert that the recorder hooks fire at the right frequency.
+type spyRecorder struct {
+	fallbackCalls int
+	skippedCalls  int
+}
+
+func (s *spyRecorder) ObserveI8RoleNamesFallback()    { s.fallbackCalls++ }
+func (s *spyRecorder) ObserveI8EmptyRoleNameSkipped() { s.skippedCalls++ }
+
+// ADR-0009 Option C (AE-55): role_names fallback fires the recorder exactly
+// once per I-8 response that uses it, not once per role name in the flat list.
+func TestGetMemberships_RoleNamesFallback_RecorderFiredOnce(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [],
+			"role_names": ["tenant_admin", "director"],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	spy := &spyRecorder{}
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second, orgmembership.WithRecorder(spy))
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tenant_admin", "director"}, membership.Roles)
+	assert.Equal(t, 1, spy.fallbackCalls,
+		"ObserveI8RoleNamesFallback must fire once per I-8 response that uses the fallback, not once per role name")
+	assert.Equal(t, 0, spy.skippedCalls)
+}
+
+// ADR-0009 Option C (AE-55): empty role_name items fire the recorder once per
+// skipped item, not once per I-8 response.
+func TestGetMemberships_EmptyRoleName_RecorderFiredPerItem(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{"role_id": "aa", "role_name": "tenant_admin", "role_display_name": "Tenant Admin", "requires_mfa": true},
+				{"role_id": "bb", "role_name": "",             "role_display_name": "Ghost Role",   "requires_mfa": false},
+				{"role_id": "cc", "role_name": "",             "role_display_name": "Ghost Role 2", "requires_mfa": false},
+				{"role_id": "dd", "role_name": "director",     "role_display_name": "Director",     "requires_mfa": true}
+			],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	spy := &spyRecorder{}
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second, orgmembership.WithRecorder(spy))
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tenant_admin", "director"}, membership.Roles)
+	assert.Equal(t, 2, spy.skippedCalls,
+		"ObserveI8EmptyRoleNameSkipped must fire once per skipped item — two empty names → two calls")
+	assert.Equal(t, 0, spy.fallbackCalls)
+}
+
+// ADR-0009 Option C (AE-55): without WithRecorder the client runs with a nil
+// recorder; both observable paths must not panic.
+func TestGetMemberships_NoRecorder_NoPanic(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// Triggers both paths: one empty-name item + empty roles array → fallback.
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [{"role_id": "aa", "role_name": "", "role_display_name": "Ghost", "requires_mfa": false}],
+			"role_names": ["tenant_admin"],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second) // no WithRecorder
+	assert.NotPanics(t, func() {
+		_, _, _ = client.GetMemberships(context.Background(), "tenant-1", "user-1")
+	})
+}
+
+// IAPI-5 / ADR-0009 Option C: role_names fallback — when the sibling sends an
+// empty "roles" object array alongside a populated "role_names" flat list (e.g.
+// a future Catalog edge case or a partially-deployed sibling), role_names is
+// used to recover the names so no roles are silently lost.
+// Note: a sibling rollback sending "roles":["tenant_admin"] (plain strings)
+// causes a JSON decode error (ErrUnavailable) — that path is handled by §9.2
+// stale-if-error, not this fallback.
+func TestGetMemberships_RoleNames_FallbackUsedWhenRolesArrayEmpty(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// Sibling sends empty object array + populated flat fallback.
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [],
+			"role_names": ["tenant_admin", "director"],
+			"departments": [],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"tenant_admin", "director"}, membership.Roles,
+		"role_names fallback must recover roles when roles object array is empty")
+}
+
+// IAPI-5: a sibling rollback that sends "roles" as a flat string array causes
+// a JSON decode error (ErrUnavailable), not silent data loss. §9.2 stale-if-error
+// handles the degraded path; the role_names fallback cannot help here because
+// the error occurs before MembershipContext() is called.
+func TestGetMemberships_SiblingRollback_FlatStringRoles_ReturnsErrUnavailable(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// Pre-ADR-0009 sibling (or rollback): plain string array under "roles".
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": ["tenant_admin", "director"],
+			"plan": "pro",
+			"feature_flags": [],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	_, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	assert.ErrorIs(t, err, domain.ErrUnavailable,
+		"flat-string roles array is a JSON type mismatch — must surface as ErrUnavailable so §9.2 stale-if-error can activate")
+}
+
+// IAPI-5 contract: I-8's exact current wire shape from Org & Membership
+// (ADR-0009 Option C, authz_service.go MembershipProjection) — objects under
+// "roles" key plus flat strings under "role_names". Both paths must yield the
+// same domain.Roles slice.
+func TestGetMemberships_SiblingWireShape_ObjectsPlusFlatFallback(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// Exact shape Org & Membership sends after ADR-0009 (authz_service.go:70,75):
+		// "roles" is []TenantRoleView objects; "role_names" is []string backward-compat.
+		_, _ = w.Write([]byte(`{
+			"status": "active",
+			"roles": [
+				{"role_id": "11111111-1111-1111-1111-111111111111", "role_name": "member",       "role_display_name": "Member",       "requires_mfa": false},
+				{"role_id": "22222222-2222-2222-2222-222222222222", "role_name": "tenant_admin", "role_display_name": "Tenant Admin", "requires_mfa": true}
+			],
+			"role_names": ["member", "tenant_admin"],
+			"departments": [{"department_id": "eng", "role_level": "approver"}],
+			"plan": "enterprise",
+			"feature_flags": ["sso_enabled"],
+			"subscription_status": "active",
+			"read_only": false,
+			"mfa_freshness_seconds": 300,
+			"residency_mode": "standard"
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	membership, tenantCtx, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	require.NoError(t, err)
+	// Primary path (objects) wins — role_names fallback is not used.
+	assert.Equal(t, []string{"member", "tenant_admin"}, membership.Roles)
+	assert.Equal(t, []domain.Department{{DepartmentID: "eng", Level: "approver"}}, membership.Departments)
+	assert.Equal(t, "enterprise", tenantCtx.Plan)
+	assert.Equal(t, "standard", tenantCtx.ResidencyMode)
 }
 
 func TestGetMemberships_404_ReturnsErrNotFound(t *testing.T) {
@@ -648,12 +1135,12 @@ func TestGetMemberships_NonActiveStatus_IsNotFound(t *testing.T) {
 		body          string
 		wantSuspended bool
 	}{
-		{`{"status":"suspended","roles":["tenant_admin"],"plan":"pro","subscription_status":"active"}`, true},
+		{`{"status":"suspended","roles":[{"role_id":"11111111-1111-1111-1111-111111111111","role_name":"tenant_admin","role_display_name":"Tenant Admin","requires_mfa":true}],"plan":"pro","subscription_status":"active"}`, true},
 		{`{"status":"Suspended","roles":[],"plan":"pro","subscription_status":"active"}`, false},
-		{`{"status":"ACTIVE","roles":["tenant_admin"],"plan":"pro","subscription_status":"active"}`, false},
+		{`{"status":"ACTIVE","roles":[{"role_id":"11111111-1111-1111-1111-111111111111","role_name":"tenant_admin","role_display_name":"Tenant Admin","requires_mfa":true}],"plan":"pro","subscription_status":"active"}`, false},
 		{`{"status":"left","roles":[],"plan":"pro","subscription_status":"active"}`, false},
 		{`{"status":"left","roles":[],"plan":"pro","subscription_status":"suspended"}`, false},
-		{`{"roles":["tenant_admin"],"plan":"pro","subscription_status":"active"}`, false},
+		{`{"roles":[{"role_id":"11111111-1111-1111-1111-111111111111","role_name":"tenant_admin","role_display_name":"Tenant Admin","requires_mfa":true}],"plan":"pro","subscription_status":"active"}`, false},
 	} {
 		body := tc.body
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

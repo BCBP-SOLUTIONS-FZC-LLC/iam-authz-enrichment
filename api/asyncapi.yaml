@@ -708,14 +708,17 @@ components:
             data:
               user_id: "9c8b7a6f-3333-4c5d-9e6f-000000000002"
               tenant_id: "a0f2a3c4-1111-4a2b-9c3d-000000000000"
-              role_code: "tenant_admin"
+              role_id: "11111111-1111-1111-1111-111111111111"
+              role_name: "tenant_admin"
               actor_id: "1a2b3c4d-5555-4e6f-9a0b-000000000003"
       x-consumer-schema-dependency:
         depends-on-shape:
           user_id: uuid
           tenant_id: uuid
-          role_code: "tenant_owner | tenant_admin | tender_admin"
+          role_id: uuid
+          role_name: string
           actor_id: uuid
+        consumed-fields: [user_id]
         producer-lifecycle-status: stable
 
     TenantRoleRevoked:
@@ -738,14 +741,17 @@ components:
             data:
               user_id: "9c8b7a6f-3333-4c5d-9e6f-000000000002"
               tenant_id: "a0f2a3c4-1111-4a2b-9c3d-000000000000"
-              role_code: "tenant_admin"
+              role_id: "11111111-1111-1111-1111-111111111111"
+              role_name: "tenant_admin"
               actor_id: "1a2b3c4d-5555-4e6f-9a0b-000000000003"
       x-consumer-schema-dependency:
         depends-on-shape:
           user_id: uuid
           tenant_id: uuid
-          role_code: "tenant_owner | tenant_admin | tender_admin"
+          role_id: uuid
+          role_name: string
           actor_id: uuid
+        consumed-fields: [user_id]
         producer-lifecycle-status: stable
 
     MembershipRevoked:
@@ -1355,19 +1361,30 @@ components:
       required:
         - user_id
         - tenant_id
-        - role_code
+        - role_id
+        - role_name
         - actor_id
       properties:
         user_id:
           type: string
           format: uuid
-          description: The user granted the tenant-level role. This service's only consumed field.
+          description: >-
+            The user granted the tenant-level role. **This service's only consumed field** —
+            the cache eviction key is (tenant_id, user_id); role_id and role_name are
+            forwarded by the producer (ADR-0009 Option C) and present in the envelope
+            but not read by this consumer.
         tenant_id:
           type: string
           format: uuid
-        role_code:
+        role_id:
           type: string
-          enum: [tenant_owner, tenant_admin, tender_admin]
+          format: uuid
+          description: Catalog role UUID (ADR-0009 Option C). Replaces the former role_code string.
+        role_name:
+          type: string
+          description: >-
+            Human-readable role name (e.g. "tenant_admin", "director"). Platform defaults
+            are stable; tenant-defined custom roles may appear. Not consumed by this service.
         actor_id:
           type: string
           format: uuid
@@ -1378,19 +1395,29 @@ components:
       required:
         - user_id
         - tenant_id
-        - role_code
+        - role_id
+        - role_name
         - actor_id
       properties:
         user_id:
           type: string
           format: uuid
-          description: The user whose tenant-level role was revoked. This service's only consumed field.
+          description: >-
+            The user whose tenant-level role was revoked. **This service's only consumed field** —
+            the cache eviction key is (tenant_id, user_id); role_id and role_name are
+            forwarded by the producer (ADR-0009 Option C) and present in the envelope
+            but not read by this consumer.
         tenant_id:
           type: string
           format: uuid
-        role_code:
+        role_id:
           type: string
-          enum: [tenant_owner, tenant_admin, tender_admin]
+          format: uuid
+          description: Catalog role UUID (ADR-0009 Option C). Replaces the former role_code string.
+        role_name:
+          type: string
+          description: >-
+            Human-readable role name. Not consumed by this service.
         actor_id:
           type: string
           format: uuid

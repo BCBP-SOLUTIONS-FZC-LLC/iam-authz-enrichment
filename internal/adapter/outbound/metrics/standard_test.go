@@ -68,6 +68,8 @@ func TestStandard_ProductionRegistrationOrder(t *testing.T) {
 		"iam_authz_enrichment_decisions_total", "iam_authz_enrichment_deny_reason_total",
 		"iam_authz_enrichment_decision_latency_seconds", "iam_authz_enrichment_i14_call_latency_seconds",
 		"iam_authz_enrichment_residency_unknown_total",
+		"iam_authz_enrichment_i8_role_names_fallback_total",
+		"iam_authz_enrichment_i8_empty_role_name_skipped_total",
 	} {
 		assert.True(t, names[want], "%s must be exported", want)
 	}
@@ -103,6 +105,9 @@ func exerciseEveryCollector(r *Recorder) {
 	r.ObserveEvictionError("user_deleted")
 	r.ObserveCacheGuardError("gen_read")
 	r.ObserveCacheGuardError("guarded_write")
+	// ADR-0009 Option C (AE-55)
+	r.ObserveI8RoleNamesFallback()
+	r.ObserveI8EmptyRoleNameSkipped()
 }
 
 // exerciseGRPCInterceptors runs one Check call through the production gRPC

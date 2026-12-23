@@ -495,6 +495,138 @@ func TestCheck_BaseRoleInsufficient(t *testing.T) {
 	assert.Equal(t, domain.DenyRoleInsufficient, decision.Reason)
 }
 
+// ADR-0009 Option C: a custom role name from a fresh cache hit must appear
+// verbatim in x-tenant-roles — it is passed through, never filtered.
+func TestCheck_CustomRole_FreshCache_HeaderContainsCustomRole(t *testing.T) {
+	t.Parallel()
+	cache := fixtures.NewFakeCache()
+	cache.SeedMembershipContext(tenant, user, domain.MembershipContext{
+		Roles:       []string{"director"},
+		Departments: []domain.Department{},
+	}, domain.CacheFresh)
+	cache.SeedTenantContext(tenant, domain.TenantContext{Plan: "enterprise", FeatureFlags: []string{}, ResidencyMode: "standard"}, domain.CacheFresh)
+	checker := newTestChecker(cache, &fixtures.FakeOrgMembershipClient{}, nil)
+
+	decision := checker.Check(context.Background(), usecase.CheckInput{
+		Claims:  baseClaims(),
+		Request: policy.RequestFacts{Method: "GET"},
+	})
+
+	require.True(t, decision.Allow)
+	assert.Equal(t, "director", decision.Headers[domain.HeaderTenantRoles],
+		"custom role name must appear verbatim in x-tenant-roles")
+}
+
+// ADR-0009 Option C: when a user holds both platform-default and custom roles,
+// all must appear comma-separated in x-tenant-roles in the original order.
+func TestCheck_MultipleRoles_PlatformAndCustom_AllInHeader(t *testing.T) {
+	t.Parallel()
+	cache := fixtures.NewFakeCache()
+	cache.SeedMembershipContext(tenant, user, domain.MembershipContext{
+		Roles:       []string{"tenant_admin", "director", "vp_finance"},
+		Departments: []domain.Department{},
+	}, domain.CacheFresh)
+	cache.SeedTenantContext(tenant, domain.TenantContext{Plan: "enterprise", FeatureFlags: []string{}, ResidencyMode: "standard"}, domain.CacheFresh)
+	checker := newTestChecker(cache, &fixtures.FakeOrgMembershipClient{}, nil)
+
+	decision := checker.Check(context.Background(), usecase.CheckInput{
+		Claims:  baseClaims(),
+		Request: policy.RequestFacts{Method: "GET"},
+	})
+
+	require.True(t, decision.Allow)
+	assert.Equal(t, "tenant_admin,director,vp_finance", decision.Headers[domain.HeaderTenantRoles],
+		"all roles must be comma-joined in wire order")
+}
+
+// ADR-0009 Option C: a user holding only a custom role must be allowed for a
+// generic (no named action) request — custom roles are pass-through, not
+// blocking.
+func TestCheck_CustomOnlyRole_GenericRequest_Allows(t *testing.T) {
+	t.Parallel()
+	for _, roles := range [][]string{
+		{"director"},
+		{"managing_director"},
+		{"vp_finance"},
+		{"cfo", "regional_head"},
+	} {
+		cache := fixtures.NewFakeCache()
+		cache.SeedMembershipContext(tenant, user, domain.MembershipContext{
+			Roles:       roles,
+			Departments: []domain.Department{},
+		}, domain.CacheFresh)
+		cache.SeedTenantContext(tenant, domain.TenantContext{Plan: "pro", FeatureFlags: []string{}, ResidencyMode: "standard"}, domain.CacheFresh)
+		checker := newTestChecker(cache, &fixtures.FakeOrgMembershipClient{}, nil)
+
+		decision := checker.Check(context.Background(), usecase.CheckInput{
+			Claims:  baseClaims(),
+			Request: policy.RequestFacts{Method: "GET"},
+		})
+
+		assert.True(t, decision.Allow, "custom-only roles must allow generic requests: %v", roles)
+		assert.Equal(t, domain.DenyReason(""), decision.Reason, "no deny reason expected for allowed: %v", roles)
+	}
+}
+
+// ADR-0009 Option C: a user holding only a custom role (e.g. director) must
+// be denied a privileged action that requires a platform default role —
+// custom roles are ignored by policy predicates.
+func TestCheck_CustomOnlyRole_PrivilegedAction_DeniesRoleInsufficient(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		roles  []string
+		action policy.Action
+	}{
+		{[]string{"director"}, policy.ActionOverrideWorkflowAssignee},
+		{[]string{"managing_director"}, policy.ActionOverrideWorkflowAssignee},
+		{[]string{"vp_finance"}, policy.ActionManageDepartmentMemberships},
+		{[]string{"director", "vp_finance"}, policy.ActionManageDepartmentMemberships},
+	} {
+		cache := fixtures.NewFakeCache()
+		cache.SeedMembershipContext(tenant, user, domain.MembershipContext{
+			Roles:       tc.roles,
+			Departments: []domain.Department{},
+		}, domain.CacheFresh)
+		cache.SeedTenantContext(tenant, domain.NewTenantContext(), domain.CacheFresh)
+		checker := newTestChecker(cache, &fixtures.FakeOrgMembershipClient{}, nil)
+
+		decision := checker.Check(context.Background(), usecase.CheckInput{
+			Claims:  baseClaims(),
+			Request: policy.RequestFacts{Method: "POST", Action: tc.action},
+		})
+
+		assert.False(t, decision.Allow, "custom role %v must not grant %s", tc.roles, tc.action)
+		assert.Equal(t, domain.DenyRoleInsufficient, decision.Reason,
+			"custom role %v on action %s must yield DENY_ROLE_INSUFFICIENT, not any other reason", tc.roles, tc.action)
+	}
+}
+
+// ADR-0009 Option C: on a cache miss, roles from I-8's new tenant_roles format
+// flow through the full pipeline and appear in the x-tenant-roles header.
+// This exercises the client→domain→cache→header path end-to-end at usecase level.
+func TestCheck_CacheMiss_MultipleRoles_AllInHeader(t *testing.T) {
+	t.Parallel()
+	cache := fixtures.NewFakeCache()
+	org := &fixtures.FakeOrgMembershipClient{
+		GetMembershipsFunc: func(ctx context.Context, tn, u string) (domain.MembershipContext, domain.TenantContext, error) {
+			return domain.MembershipContext{
+				Roles:       []string{"tenant_admin", "director"},
+				Departments: []domain.Department{},
+			}, domain.TenantContext{Plan: "pro", FeatureFlags: []string{}, ResidencyMode: "standard"}, nil
+		},
+	}
+	checker := newTestChecker(cache, org, nil)
+
+	decision := checker.Check(context.Background(), usecase.CheckInput{
+		Claims:  baseClaims(),
+		Request: policy.RequestFacts{Method: "GET"},
+	})
+
+	require.True(t, decision.Allow)
+	assert.Equal(t, "tenant_admin,director", decision.Headers[domain.HeaderTenantRoles])
+	assert.EqualValues(t, 1, org.MembershipCalls, "cache was cold — exactly one I-8 call expected")
+}
+
 // Precedence-order tests (§3.1/§12): a request that would independently fail
 // multiple checks must return the reason the precedence order predicts.
 

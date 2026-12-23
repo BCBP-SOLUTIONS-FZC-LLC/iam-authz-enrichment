@@ -45,6 +45,10 @@ func TestEvaluateBase_OverrideWorkflowAssignee(t *testing.T) {
 		{"tenant_owner allowed (AE-50)", []string{"tenant_owner"}, true},
 		{"reviewer insufficient", []string{"reviewer"}, false},
 		{"no roles insufficient", nil, false},
+		// ADR-0009 Option C: custom role names are pass-through; AuthZ does not gate on them.
+		{"custom role director insufficient", []string{"director"}, false},
+		{"custom role vp_finance insufficient", []string{"vp_finance"}, false},
+		{"platform default + custom role still allows", []string{"tender_admin", "director"}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -71,6 +75,10 @@ func TestEvaluateBase_ManageDepartmentMemberships(t *testing.T) {
 		{"tenant_owner allowed", []string{"tenant_owner"}, true},
 		{"tender_admin insufficient", []string{"tender_admin"}, false},
 		{"no roles insufficient", nil, false},
+		// ADR-0009 Option C: custom role names are pass-through; AuthZ does not gate on them.
+		{"custom role director insufficient", []string{"director"}, false},
+		{"custom role managing_director insufficient", []string{"managing_director"}, false},
+		{"platform default + custom role still allows", []string{"tenant_admin", "managing_director"}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -83,6 +91,55 @@ func TestEvaluateBase_ManageDepartmentMemberships(t *testing.T) {
 			})
 			assert.Equal(t, c.want, got)
 		})
+	}
+}
+
+// ADR-0009 Option C: ActionGeneric is unconditional — custom role names must
+// not change that. A user holding only custom roles must still pass step 3.
+func TestEvaluateBase_ActionGeneric_CustomRoles_AlwaysAllows(t *testing.T) {
+	t.Parallel()
+	for _, roles := range [][]string{
+		{"director"},
+		{"managing_director"},
+		{"vp_finance"},
+		{"cfo", "regional_head"},
+		{"director", "managing_director"},
+	} {
+		m := domain.NewMembershipContext()
+		m.Roles = roles
+		assert.True(t, policy.EvaluateBase(policy.Input{
+			Membership: m,
+			Request:    policy.RequestFacts{Action: policy.ActionGeneric},
+		}), "ActionGeneric must allow regardless of custom role names: %v", roles)
+	}
+}
+
+// ADR-0009 Option C: ActionEditTenderSection is driven purely by AssigneeUserID
+// matching the subject — custom role names must not influence that check.
+func TestEvaluateBase_CustomRoles_EditTenderSection_IsAssigneeDriven(t *testing.T) {
+	t.Parallel()
+	for _, roles := range [][]string{
+		{"director"},
+		{"managing_director"},
+		{"vp_finance"},
+		{"director", "tenant_admin"},
+	} {
+		m := domain.NewMembershipContext()
+		m.Roles = roles
+
+		// Assignee match → allowed regardless of role names.
+		assert.True(t, policy.EvaluateBase(policy.Input{
+			Subject:    "alice",
+			Membership: m,
+			Request:    policy.RequestFacts{Action: policy.ActionEditTenderSection, AssigneeUserID: "alice"},
+		}), "assignee match must allow even with custom roles: %v", roles)
+
+		// Assignee mismatch → denied regardless of role names.
+		assert.False(t, policy.EvaluateBase(policy.Input{
+			Subject:    "alice",
+			Membership: m,
+			Request:    policy.RequestFacts{Action: policy.ActionEditTenderSection, AssigneeUserID: "bob"},
+		}), "assignee mismatch must deny even with custom roles: %v", roles)
 	}
 }
 
