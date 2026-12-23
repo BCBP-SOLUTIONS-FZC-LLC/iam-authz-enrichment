@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,11 +23,44 @@ type departmentFixture struct {
 	Level        string `json:"role_level"`
 }
 
+// tenantRoleFixture mirrors the TenantRoleView object shape I-8 sends
+// (ADR-0009 Option C, LLD §16 AE-55). The JSON key is "roles" (wire key
+// kept by O&M for backward compat — only the element type changed from
+// plain string to object). RoleID uses a deterministic UUID derived from
+// the role name so fixtures are stable across test runs.
+type tenantRoleFixture struct {
+	RoleID          string `json:"role_id"`
+	RoleName        string `json:"role_name"`
+	RoleDisplayName string `json:"role_display_name"`
+	RequiresMFA     bool   `json:"requires_mfa"`
+}
+
+// roleFixtures converts a list of role names to the tenantRoleFixture slice
+// the fake I-8 server sends (ADR-0009 Option C). Callers that previously
+// set Roles: []string{...} use this helper instead.
+func roleFixtures(names ...string) []tenantRoleFixture {
+	out := make([]tenantRoleFixture, len(names))
+	for i, n := range names {
+		out[i] = tenantRoleFixture{
+			RoleID:          "00000000-0000-0000-0000-" + fmt.Sprintf("%012d", i+1),
+			RoleName:        n,
+			RoleDisplayName: n,
+			RequiresMFA:     false,
+		}
+	}
+	return out
+}
+
 type membershipFixture struct {
 	// Status is tenant_memberships.status; "" is served as "active" so
 	// fixtures only spell it out to test a non-active member.
-	Status              string              `json:"status"`
-	Roles               []string            `json:"roles"`
+	Status string `json:"status"`
+	// TenantRoles mirrors I-8's ADR-0009 Option C object array under the
+	// "roles" JSON key (wire key unchanged). Use roleFixtures() to construct.
+	TenantRoles []tenantRoleFixture `json:"roles"`
+	// RoleNames is O&M's backward-compat flat list; populated from TenantRoles
+	// names so the client's fallback path is also exercised if needed.
+	RoleNames           []string            `json:"role_names,omitempty"`
 	Departments         []departmentFixture `json:"departments"`
 	Plan                string              `json:"plan"`
 	FeatureFlags        []string            `json:"feature_flags"`
