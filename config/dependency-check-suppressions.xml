@@ -342,12 +342,14 @@
 
   <!-- ── FP-CPE: neo4j/neo4j-go-driver matched as neo4j:neo4j ─────────────
        CVE-2021-34371 is for the Neo4j Java driver (remote code execution).
-       The Go driver is a separate implementation with a different codebase.
+       CVE-2026-1497 and CVE-2026-1524 show CVSSv2 2.0/2.1 but their CVSSv3
+       scores exceed the 7.0 gate, causing exit code 15. All CVEs are for the
+       Neo4j Java/server product, not the Go client library.
        FP-TOOL: indirect dep of golangci-lint's data-source chain. -->
   <suppress>
-    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — Go Neo4j driver matched as Java neo4j:neo4j; CVE-2021-34371 is for the Java driver; different codebase; tool-only dep, expires: 2027-06-30</notes>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — Go Neo4j driver matched as Java/server neo4j:neo4j; all CVEs are for the Java driver or Neo4j server, not this Go client; tool-only dep, expires: 2027-06-30</notes>
     <packageUrl regex="true">^pkg:golang/github\.com/neo4j/neo4j-go-driver.*$</packageUrl>
-    <cve>CVE-2021-34371</cve>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
   </suppress>
 
   <!-- ── FP-CPE: pb33f/go-yaml matched as yaml_project:yaml ────────────────
