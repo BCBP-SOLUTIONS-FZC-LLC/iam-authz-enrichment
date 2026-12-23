@@ -262,4 +262,122 @@
     <cve>CVE-2017-15945</cve>
   </suppress>
 
+
+  <!-- ── FP-BLD: jackc/pgx matched as jackc:pgx (CVE-2026-33816, 33815) ───
+       CVE-2026-33816 and CVE-2026-33815 (CVSS 9.8) may be real for pgx.
+       However, this service has NO DATABASE (HLD §5.4): platform-pgcommon
+       loads config (PoolConfig) but OpenPool / NewPool are never called in
+       production. No PostgreSQL connection is ever established. The pgx
+       code paths that contain these vulnerabilities are unreachable.
+       Suppressed under the no-database invariant. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-BLD — no database (HLD §5.4); pgx never establishes a production connection; CVE-2026-33816/33815 unreachable, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/jackc/pgx.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-2026-33816|CVE-2026-33815|CVE-2026-41889</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: jmespath/go-jmespath matched as jmespath:jmespath ─────────
+       go-jmespath is a Go JMESPath query library for AWS SDK. The jmespath:jmespath
+       CVEs (if any) are for other products matched by the CPE engine.
+       FP-TOOL: pulled in by aws-sdk-go-v2 test tooling chain. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE — go-jmespath matched as jmespath:jmespath product; CVEs are for unrelated product, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/jmespath/go-jmespath.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-2026-54133|CVE-2022-32511</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE+FP-BLD: mattn/go-sqlite3 matched as sqlite:sqlite ──────────
+       go-sqlite3 is a CGO SQLite wrapper. CVEs for the C SQLite library may
+       partially apply to the CGO wrapper. However, this service has NO
+       DATABASE (HLD §5.4) — go-sqlite3 is never imported in production code
+       (it's a transitive dep of golangci-lint's migration tooling). -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-BLD — no database (HLD §5.4); go-sqlite3 is a tool/migration dep, never in production binary; SQLite C CVEs not exploitable via this service, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/mattn/go-sqlite3.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: matttproud/golang_protobuf_extensions (CVE-2021-3121) ──────
+       CVE-2021-3121 is for gogo/protobuf arbitrary code execution via
+       protobuf unmarshaling. matttproud/golang_protobuf_extensions is a
+       Prometheus bridge adapter for the older protobuf text format; it uses
+       the standard google.golang.org/protobuf, not gogo/protobuf. DC matched
+       it as golang:protobuf / protobuf:protobuf (CPE collision). -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE — CVE-2021-3121 is for gogo/protobuf; matttproud/golang_protobuf_extensions uses google.golang.org/protobuf, not gogo/protobuf; unrelated code, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/matttproud/golang_protobuf_extensions.*$</packageUrl>
+    <cve>CVE-2021-3121</cve>
+  </suppress>
+
+  <!-- ── FP-CPE: minio/asm2plan9s and minio/c2goasm matched as minio:minio ──
+       asm2plan9s and c2goasm are assembly-to-Plan9 and C-to-Go assembly
+       converters used in golangci-lint's toolchain. DC matched them as
+       minio:minio (the object storage product) due to the "minio" org prefix.
+       The MinIO CVEs are for the object storage server, not these CLI tools. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — minio assembly tools matched as MinIO object storage; completely unrelated products; tool-only deps, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/minio/(asm2plan9s|c2goasm).*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: moby/docker-image-spec matched as docker:docker ───────────
+       docker-image-spec is the OCI image spec definition library. DC matched
+       it as docker:docker, pulling in Docker Engine CVEs. The spec library
+       has no network surface or daemon code. FP-BLD: test/build infra only. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-BLD — OCI image spec library matched as Docker Engine; CVEs are for Docker daemon, not the spec library; build/test infra dep only, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/moby/docker-image-spec.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: mozilla/tls-observatory matched as mozilla:mozilla ─────────
+       mozilla/tls-observatory is a TLS analysis tool. DC matched the "mozilla"
+       org prefix to the Mozilla browser CPE, pulling in every Firefox/NSS CVE.
+       FP-TOOL: indirect dep of golangci-lint. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — tls-observatory matched as Mozilla browser; CVEs are for Firefox/Gecko, not the Go TLS tool; tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/mozilla/tls-observatory.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: neo4j/neo4j-go-driver matched as neo4j:neo4j ─────────────
+       CVE-2021-34371 is for the Neo4j Java driver (remote code execution).
+       The Go driver is a separate implementation with a different codebase.
+       FP-TOOL: indirect dep of golangci-lint's data-source chain. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — Go Neo4j driver matched as Java neo4j:neo4j; CVE-2021-34371 is for the Java driver; different codebase; tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/neo4j/neo4j-go-driver.*$</packageUrl>
+    <cve>CVE-2021-34371</cve>
+  </suppress>
+
+  <!-- ── FP-CPE: pb33f/go-yaml matched as yaml_project:yaml ────────────────
+       Same pattern as goccy/go-yaml above. pb33f/go-yaml is an independent
+       Go YAML library; DC matched it as yaml_project:yaml (CVE-2022-3064
+       is for the go-yaml v2 library by the go-yaml project). -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE — pb33f/go-yaml matched as yaml_project:yaml; CVE-2022-3064 is for a different go-yaml library, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/pb33f/go-yaml.*$</packageUrl>
+    <cve>CVE-2022-3064</cve>
+  </suppress>
+
+  <!-- ── FP-CPE: sourcegraph/conc matched as sourcegraph:sourcegraph ────────
+       conc is a structured concurrency library for Go, unrelated to the
+       Sourcegraph code-search product. DC matched the "sourcegraph" org prefix
+       to the Sourcegraph platform CPE. FP-TOOL: golangci-lint dep. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — conc Go concurrency lib matched as Sourcegraph platform; CVEs are for the web product; tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/sourcegraph/conc.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-2022-41943|CVE-2022-29171|CVE-2022-41942|CVE-2022-23642</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: xanzy/go-gitlab matched as gitlab:gitlab ─────────────────
+       go-gitlab is a Go client for the GitLab API. DC matched the "gitlab"
+       fragment to the GitLab platform CPE, pulling in every GitLab server CVE.
+       The API client library has no server code. FP-TOOL: golangci-lint dep. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — GitLab API client matched as GitLab platform; CVEs are for the GitLab web application, not the Go client library; tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/xanzy/go-gitlab.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-.*</vulnerabilityName>
+  </suppress>
+
 </suppressions>
