@@ -181,6 +181,77 @@
     <cve>CVE-2025-45770</cve>
   </suppress>
 
+  <!-- ── FP-CPE: clickhouse/clickhouse-go and clickhouse-go-linter ─────────
+       DC matched the Go ClickHouse client and linter as cpe:a:clickhouse:clickhouse,
+       which is the C++ ClickHouse server. The CVEs (buffer overflow, SQL injection)
+       apply to the C++ server, not the Go client library. FP-TOOL: both are
+       indirect deps of golangci-lint, not in the production binary. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — Go ClickHouse client matched as C++ ClickHouse server; CVEs are for the server, not the Go client; also tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/clickhouse/clickhouse-go.*$</packageUrl>
+    <vulnerabilityName regex="true">CVE-2021-43304|CVE-2021-43305|CVE-2019-16535|CVE-2018-14671|CVE-2019-16536|CVE-2021-42387|CVE-2021-42388|CVE-2026-111497|CVE-2022-44010</vulnerabilityName>
+  </suppress>
+
+  <!-- ── FP-CPE: goccy/go-yaml matched as yaml_project:yaml ────────────────
+       CVE-2022-3064 is for go-yaml v1.x/v2.x by the go-yaml maintainers.
+       goccy/go-yaml is a separate, independent Go YAML library with a
+       different codebase. DC matched it by the "yaml" fragment in the CPE.
+       FP-TOOL: pulled in by golangci-lint, not in the production binary. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — goccy/go-yaml is a different library from yaml_project:yaml; CVE-2022-3064 is for go-yaml v1/v2, not goccy's implementation; also tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/goccy/go-yaml.*$</packageUrl>
+    <cve>CVE-2022-3064</cve>
+  </suppress>
+
+  <!-- ── FP-CPE: golang-jwt/jwt matched as jwt_project:jwt ─────────────────
+       CVE-2025-45770 is associated with the jwt_project:jwt CPE. golang-jwt/jwt
+       is the maintained successor to dgrijalva/jwt-go, with a different CPE.
+       DC incorrectly matches the Go module to the jwt_project CPE. FP-TOOL:
+       this service does no JWT validation — Envoy's jwt_authn filter owns
+       all JWT processing (LLD §5.1, AE-SEC-1); the JWT library is a tool dep only. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — golang-jwt is not jwt_project:jwt; this service does no JWT validation (Envoy does, AE-SEC-1); tool-only dep via golangci-lint, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/golang-jwt/jwt.*$</packageUrl>
+    <cve>CVE-2025-45770</cve>
+  </suppress>
+
+  <!-- ── FP-CPE: golang-sql/civil and sqlexp matched as www-sql_project:www-sql ──
+       CVE-2004-0455 is for www-sql, a 1990s CGI script. golang-sql/civil is
+       a Go library for date-only values; golang-sql/sqlexp is a Go interface
+       for SQL expression evaluation. DC matched the "sql" fragment in the
+       package path to the ancient www-sql CPE. FP-TOOL: both are indirect
+       deps of platform-pgcommon's test/migration chain, not in the production binary. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE — golang-sql/* matched as 1990s www-sql CGI tool; completely unrelated products, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/golang-sql/.*$</packageUrl>
+    <cve>CVE-2004-0455</cve>
+  </suppress>
+
+  <!-- ── FP-CPE: google/go-github matched as github:github ─────────────────
+       CVE-2012-2055 is for GitHub the web platform (XSS). google/go-github
+       is a Go client library for the GitHub API — a completely different
+       product. DC matched the "github" fragment in the package path.
+       FP-TOOL: indirect dep of golangci-lint, not in the production binary. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-CPE+FP-TOOL — go-github API client matched as github.com platform; CVE-2012-2055 is a GitHub web XSS, not the Go client; tool-only dep, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/google/go-github.*$</packageUrl>
+    <cve>CVE-2012-2055</cve>
+  </suppress>
+
+  <!-- ── FP-BLD: jackc/pgproto3/v2 (CVE-2026-32286) ───────────────────────
+       pgproto3 is PostgreSQL's binary message protocol implementation in Go.
+       CVE-2026-32286 (CVSS 7.5) may be a real vulnerability in the library.
+       However, this service has NO database (HLD §5.4): it loads pool config
+       via platform-pgcommon but never opens a pool — no pgproto3 connection
+       is ever established in production. The vulnerability is unreachable.
+       pgx/v5 internalizes pgproto3 as an internal package; this external
+       v2 is a transitive dep of migration/test tooling only. -->
+  <suppress>
+    <notes>owner: platform-iam, reason: FP-BLD — this service has no database (HLD §5.4); pgproto3 never establishes a PostgreSQL connection in production; unreachable code path; review if a live pool is ever opened, expires: 2027-06-30</notes>
+    <packageUrl regex="true">^pkg:golang/github\.com/jackc/pgproto3.*$</packageUrl>
+    <cve>CVE-2026-32286</cve>
+  </suppress>
+
   <!-- ── FP-CPE: go-sql-driver/mysql matched as mysql:mysql ───────────────
        CVE-2017-15945 is for MySQL server. go-sql-driver/mysql is a client
        driver. This service has no database (HLD §5.4). The package is an
