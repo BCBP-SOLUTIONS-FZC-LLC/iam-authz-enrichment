@@ -1,7 +1,7 @@
 # Pin base images to SHA digests for reproducible, supply-chain-safe builds.
 # Update with: make pin-base-images  (requires docker and network access)
 # Current digests are tracked in .docker-digests; CI enforces they match this file.
-FROM golang:1.27.5-alpine@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS builder
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 WORKDIR /build
 
