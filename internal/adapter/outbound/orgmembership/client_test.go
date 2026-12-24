@@ -590,7 +590,7 @@ func TestGetMemberships_AutomationPrincipal_ReturnsErrNotFound(t *testing.T) {
 	_, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
 
 	assert.ErrorIs(t, err, domain.ErrNotFound,
-		"automation principal must be denied via ErrNotFound (→ DENY_UNRESOLVABLE_SUBJECT) until AE-56 is implemented")
+		"automation principal must be denied via ErrNotFound (→ DENY_UNRESOLVABLE_SUBJECT), AE-56")
 	assert.NotErrorIs(t, err, domain.ErrMemberSuspended,
 		"automation principal must not be misclassified as a suspended member")
 }

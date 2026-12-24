@@ -169,7 +169,7 @@ iam-authz-enrichment/
 ├── scripts/
 │   ├── init-localstack.sh              # CI only (.github/workflows/validate-test.yml) — creates the 5 queues + their
 │   │                                    # -dlq, maxReceiveCount=5 redrive policy, against a bare LocalStack service container
-│   └── init-floci.sh                   # docker-compose/local dev only — identical 5 queues + DLQs, via floci (§ Local development)
+│   └── init-floci.sh                   # docker-compose/local dev — 5 authz queues + DLQs + SNS topics + sibling-service queues, via floci
 └── test/
     ├── integration/                   # Real Valkey + real SQS — floci locally, LocalStack in CI (build tag `integration`)
     ├── e2e/                           # Real compiled binary over a real gRPC connection (build tag `e2e`) — see § Testing
@@ -324,14 +324,14 @@ No other service calls this service directly. There is no REST or HTTP business 
 ### Prerequisites
 
 - Go 1.27.5+
-- Docker (for `make docker-up` — Valkey + floci SQS, plus floci-ui, a web console for floci)
+- Docker (for `make docker-up` — Valkey + floci SQS + floci-ui + iam-org-membership + iam-tender-acl + PostgreSQL; app itself runs via `make run`)
 - SSH key or `GO_PRIVATE_TOKEN` registered for `github.com/BCBP-SOLUTIONS-FZC-LLC` (for `platform-gincommon`/`platform-events`/`platform-pgcommon`)
 
 ### Setup
 
 ```sh
 make setup       # copy .env-example to .env
-make docker-up   # start Valkey + floci (SQS) + floci-ui — scripts/init-floci.sh creates the 5 queues + DLQs
+make docker-up   # start Valkey + floci (SQS) + floci-ui + org-membership + tender-acl + postgres
 make run         # go run ./cmd/server
 ```
 
@@ -604,7 +604,7 @@ done
 
 `make docker-up` also starts **floci-ui**, a web console for floci, at **http://localhost:4502**. It's a faster way to confirm an event landed on the right queue — and that its DLQ redrive is behaving — than shelling into the CLI each time:
 
-1. Open **http://localhost:4502** → sidebar → **Integration → SQS**. You'll see all ten queues `init-floci.sh` provisioned (`membership-authz-q`/`membership-authz-q-dlq`, `user-authz-q`/`-dlq`, `billing-authz-q`/`-dlq`, `tenant-authz-q`/`-dlq`, `tender-authz-q`/`-dlq`), each with a **Messages** column.
+1. Open **http://localhost:4502** → sidebar → **Integration → SQS**. You'll see the ten authz queues `init-floci.sh` provisioned (`membership-authz-q`/`membership-authz-q-dlq`, `user-authz-q`/`-dlq`, `billing-authz-q`/`-dlq`, `tenant-authz-q`/`-dlq`, `tender-authz-q`/`-dlq`), each with a **Messages** column.
 2. Run step 4 above (or the tender-ACL overlay's `TenderRestricted` send-message, above) and watch the target queue's **Messages** count — it should go to `1` immediately, then back to `0` once the running service's consumer picks it up (§5's idempotent `MarkProcessed`/`EvictProcessed` handler).
 3. **Not (yet) shown by floci-ui**: message bodies — it reports queue metadata (message counts, ARN, retention) only, no message browser. Use `docker compose exec floci aws --region ap-south-1 sqs receive-message --queue-url http://floci:4566/000000000000/<queue> --wait-time-seconds 1` for that (be aware this competes with the running service's own long-poll consumer for the same message — stop `make run` first if you want a guaranteed read).
 
@@ -748,7 +748,7 @@ See [VERSIONING.md](VERSIONING.md) for the full SemVer rules, what counts as the
 ## Docker
 
 ```sh
-make docker-up     # Valkey + floci (SQS) + floci-ui only
+make docker-up     # Valkey + floci (SQS) + floci-ui + org-membership + tender-acl + postgres
 make docker-down
 ```
 

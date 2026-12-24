@@ -21,7 +21,7 @@ sequenceDiagram
     else first delivery of this event ID
         Cache -->> Dedup: true
         Dedup ->> Handler: handler(ctx, envelope)
-        Handler ->> Handler: filter by event.Type<br/>e.g. UserUpdated only if 'email' is in changed_fields
+        Handler ->> Handler: filter by event.Type<br/>e.g. UserUpdated only if 'email' or 'status' is in changed_fields
 
         alt event type not relevant to this queue
             Handler -->> Dedup: nil (no-op)

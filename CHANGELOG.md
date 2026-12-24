@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed (2026-12-24 — cross-service compat pass: iam-org-membership / iam-tender-acl / iam-user-profile / iam-realm-provisioner, LLD rev 1.60)
+
+- **AUTH-9 automation-principal guard, AE-56 (iam-org-membership compat).** `membershipsResponse` gains `IsAutomationPrincipal bool json:"is_automation_principal,omitempty"`; `GetMemberships` returns `ErrNotFound` immediately when true — outcome (DENY_UNRESOLVABLE_SUBJECT) unchanged, error now identifiable in logs. Test: `TestGetMemberships_AutomationPrincipal_ReturnsErrNotFound`.
+- **`getJSON` comment corrected (iam-org-membership compat).** Updated deprecated `RequireSystemRole` → `RequireInternalCaller` reference to match O&M's current router; no code change.
+- **TAC-5 `BatchTenderACLResult.AccessLevel` corrected to `*string` (iam-tender-acl compat).** Field is absent on the wire when `has_access` is false; `string` decoded it as `""` rather than `nil`. Matches `domain.TenderACL.AccessLevel`'s pre-existing type. `batchCheckResultDTO.AccessLevel` updated accordingly.
+- **TAC-5 `expires_at` parse layout corrected to `time.RFC3339Nano` (iam-tender-acl compat).** Matches TAC-4 path and Go stdlib serialisation of `time.Time`.
+- **e2e `tenderACLFixture.AccessLevel` corrected to `*string omitempty` (iam-tender-acl compat).** Fake now omits the field for no-grant, matching real iam-tender-acl wire; `strPtr` helper added.
+- **UP-AE-GAP-001 / asyncapi + LLD docs corrections (iam-user-profile compat, LLD rev 1.60, docs only).** `RequiresEviction()` has always evicted on `changed_fields=["status"]`; `api/asyncapi.yaml` and LLD §6.3/§7.2/§16 updated. LLD §6.3/§7.2 corrected `UserAvailabilityChanged` from "no-op" to retained eviction (matches code and asyncapi). SNS `filterPolicy` block added to `user-authz-q` asyncapi channel.
+- **`platform-gincommon/v2` v2.13.0 → v2.13.1** (patch, no API change).
+
 ### Docs (2026-12-22 — documentation alignment with current project state)
 
 - **asyncapi.yaml aligned with ADR-0009 Option C.** `TenantRoleGranted` and `TenantRoleRevoked` message examples and payload schemas updated from `role_code` (retired) to `role_id` (UUID) + `role_name` (string) to reflect Org & Membership's current event shape. `additionalProperties: true` retained; consumed field is still only `user_id` — the cache-eviction key doesn't use the role fields.

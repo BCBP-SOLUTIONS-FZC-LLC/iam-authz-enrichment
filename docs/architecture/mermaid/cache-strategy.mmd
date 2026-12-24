@@ -38,7 +38,7 @@ flowchart TD
     subgraph invalidate["Event-driven eviction (§5) — always single-key or tenant-scoped-slice"]
         i1["DepartmentMembership* / TenantRole* → DEL ae:ctx + DEL ae:neg"]
         i1b["MembershipRevoked (§16 AE-20, whole-membership removal) →\nDEL ae:ctx + DEL ae:neg + best-effort SCAN-DEL ae:tender_acl:*:{user}"]
-        i2["UserUpdated(email) / UserAvailabilityChanged → DEL ae:ctx + DEL ae:neg"]
+        i2["UserUpdated(email or status) / UserAvailabilityChanged → DEL ae:ctx + DEL ae:neg"]
         i3["UserDeleted → DEL ae:ctx + DEL ae:neg + best-effort SCAN-DEL ae:tender_acl:*:{user}"]
         i4["TenantPlanChanged / *SubscriptionCancelled / *Reactivated → DEL ae:tenant ONLY"]
         i5["TenantConverted → DEL ae:tenant + refresh realm map"]
