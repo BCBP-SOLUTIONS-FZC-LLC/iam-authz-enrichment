@@ -128,11 +128,14 @@ type BatchTenderACLItem struct {
 // BatchTenderACLResult is one entry in a TAC-5 batch authorization check
 // response. Same never-404 posture as TAC-4 — a missing grant appears as
 // HasAccess:false. ExpiresAt zero means the grant has no expiry set.
+// AccessLevel is a pointer for the same reason as TenderACL.AccessLevel:
+// iam-tender-acl omits the field (omitempty) when HasAccess is false, so
+// absent-on-wire must decode as nil, not "".
 type BatchTenderACLResult struct {
 	TenderID    string    `json:"tender_id"`
 	UserID      string    `json:"user_id"`
 	HasAccess   bool      `json:"has_access"`
-	AccessLevel string    `json:"access_level"`
+	AccessLevel *string   `json:"access_level"`
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 

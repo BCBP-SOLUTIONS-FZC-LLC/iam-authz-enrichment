@@ -110,12 +110,15 @@ info:
         "stale until its 15s TTL expires", not a correctness failure).
     UserUpdated:
       on_receipt:
-        - "If changed_fields includes \"email\": evict ae:ctx:{tenant}:{user} + ae:neg:{tenant}:{user}"
-        - "Any other changed_fields value: no-op"
+        - "If changed_fields includes \"email\" or \"status\": evict ae:ctx:{tenant}:{user} + ae:neg:{tenant}:{user}"
+        - "Any other changed_fields value: no-op (UP-AE-GAP-001)"
       publishes_events: false
       note: >-
         The only membership/user-queue event with a payload-content filter —
         every other event type here evicts unconditionally on receipt.
+        "status" covers the user-enable/disable signal (UserUpdated with
+        changed_fields=["status"]); without it a disabled user would be served
+        a stale Allow for up to AE_CTX_TTL (60 s).
     UserAvailabilityChanged:
       on_receipt:
         - "Evict ae:ctx:{tenant}:{user}"
@@ -334,9 +337,9 @@ channels:
     address: user-authz-q
     title: User lifecycle events (AuthZ Enrichment consumer)
     description: >-
-      Three event types from User Profile. UserUpdated evicts only when
-      "email" is in changed_fields; UserAvailabilityChanged and UserDeleted
-      evict unconditionally, the latter also best-effort-evicting
+      Three event types from User Profile. UserUpdated evicts when "email" or
+      "status" is in changed_fields (UP-AE-GAP-001); UserAvailabilityChanged
+      and UserDeleted evict unconditionally, the latter also best-effort-evicting
       ae:tender_acl.
     servers:
       - $ref: "#/servers/userAuthZQueue"
@@ -355,6 +358,17 @@ channels:
         deadLetterQueue:
           name: user-authz-q-dlq
           maxReceiveCount: 5
+      sns:
+        consumers:
+          - protocol: sqs
+            endpoint:
+              url: "https://sqs.ap-south-1.amazonaws.com/000000000000/user-authz-q"
+            filterPolicy:
+              type:
+                - UserUpdated
+                - UserAvailabilityChanged
+                - UserDeleted
+            filterPolicyScope: MessageAttributes
 
   billing-authz-q:
     address: billing-authz-q

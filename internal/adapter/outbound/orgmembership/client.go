@@ -222,6 +222,15 @@ type membershipsResponse struct {
 	// Added by CD-37. An absent field (pre-CD-37 Core) decodes to "" and the
 	// check layer normalises it to "strict" (fail-safe).
 	ResidencyMode string `json:"residency_mode,omitempty"`
+	// IsAutomationPrincipal is true when the caller is an AUTH-9 tenant
+	// automation service account. O&M returns HTTP 200 with an empty Status
+	// for these principals. AE-56 contract (resolved 2026-12-24 with O&M):
+	// empty roles, empty plan/feature_flags/subscription_status, MFA gate
+	// bypassed, no new event subscriptions needed. With no roles and no
+	// entitlements the correct outcome is DENY_UNRESOLVABLE_SUBJECT — the
+	// guard in GetMemberships returns ErrNotFound explicitly rather than
+	// falling through to the opaque "status is not active" branch.
+	IsAutomationPrincipal bool `json:"is_automation_principal,omitempty"`
 }
 
 // MembershipContext converts the wire response to the domain type actually
@@ -292,6 +301,16 @@ func (c *Client) GetMemberships(ctx context.Context, tenant, user string) (domai
 	var resp membershipsResponse
 	if err := c.getJSON(ctx, tenant, u, &resp); err != nil {
 		return domain.MembershipContext{}, domain.TenantContext{}, err
+	}
+	// AUTH-9 / AE-56: automation service accounts return
+	// is_automation_principal:true with an empty Status. O&M's contract
+	// (resolved 2026-12-24): empty roles, no entitlements, MFA bypass — with
+	// nothing to grant, the correct outcome is DENY_UNRESOLVABLE_SUBJECT.
+	// Return ErrNotFound explicitly so this case is identifiable in logs
+	// rather than falling through to the generic "status is not active" branch.
+	if resp.IsAutomationPrincipal {
+		return domain.MembershipContext{}, domain.TenantContext{},
+			fmt.Errorf("%w: I-8 returned an automation principal (AUTH-9) — denied by AE-56 contract (no roles, no entitlements)", ErrNotFound)
 	}
 	// §8.2.1 / Core TM-9: only an active membership grants roles. Anything
 	// else, including a missing status, is a non-member: never cached as a
@@ -385,10 +404,13 @@ type batchCheckResponse struct {
 }
 
 type batchCheckResultDTO struct {
-	TenderID    string `json:"tender_id"`
-	UserID      string `json:"user_id"`
-	HasAccess   bool   `json:"has_access"`
-	AccessLevel string `json:"access_level"`
+	TenderID  string `json:"tender_id"`
+	UserID    string `json:"user_id"`
+	HasAccess bool   `json:"has_access"`
+	// AccessLevel mirrors iam-tender-acl's *string omitempty wire shape:
+	// absent (nil) when HasAccess is false, present when true. Using *string
+	// here means an omitted field decodes as nil, not "".
+	AccessLevel *string `json:"access_level"`
 	// ExpiresAt decoded as a plain string so an empty-string or null value
 	// doesn't fail json.Unmarshal — converted to time.Time below.
 	ExpiresAt string `json:"expires_at"`
@@ -450,7 +472,7 @@ func (c *Client) GetBatchTenderACL(ctx context.Context, tenant string, items []d
 			AccessLevel: r.AccessLevel,
 		}
 		if r.ExpiresAt != "" {
-			t, parseErr := time.Parse(time.RFC3339, r.ExpiresAt)
+			t, parseErr := time.Parse(time.RFC3339Nano, r.ExpiresAt)
 			if parseErr != nil {
 				return nil, fmt.Errorf("%w: parse result[%d].expires_at %q: %v", ErrUnavailable, i, r.ExpiresAt, parseErr)
 			}
@@ -481,18 +503,17 @@ func (c *Client) GetMFAFreshness(ctx context.Context, tenant string) (time.Durat
 // getJSON is used by the two Org & Membership calls (GetMemberships/
 // GetMFAFreshness). Unlike iam-tender-acl's TAC-4 (mesh-only, no RBAC —
 // GetTenderACL makes its request directly), Org & Membership's /internal/*
-// routes are additionally gated by an application-level RequireSystemRole
-// check that requires x-user-id/x-tenant-id/x-tenant-roles to be present
-// on the request — verified directly against that service's own router
-// (internal := v1.Group("/internal", RequireSystemRole())) and middleware
-// (RequireSystemRole checks the request context carries the "iam-system"
-// role, itself parsed from x-tenant-roles by GUCBridgeMiddleware). Every
-// one of that service's own outbound clients to a sibling's internal API
-// (catalogadmin, groupmappingclient, delegationcheck, workflow,
-// realmprovisioner) sets these same three headers identically — this is
-// the platform-wide internal-service-identity convention, not something
-// specific to any one caller, so this client follows it too rather than
-// inventing its own.
+// routes are additionally gated by an application-level RequireInternalCaller
+// check (router.go: v1.Group("/internal", RequireInternalCaller())) that
+// requires x-user-id/x-tenant-id/x-tenant-roles to be present on the
+// request and the context to carry the "iam-system" principal
+// (middleware.go: IsSystem() check). Note: RequireSystemRole is deprecated
+// in that service in favour of RequireInternalCaller; both admit the
+// "iam-system" identity used here. llm-system and notification-system are
+// also admitted on I-8 by that service's allowlists — this client uses
+// iam-system, not those. Every sibling that calls O&M's internal API sets
+// the same three headers identically — this is the platform-wide
+// internal-service-identity convention.
 func (c *Client) getJSON(ctx context.Context, tenant, u string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
