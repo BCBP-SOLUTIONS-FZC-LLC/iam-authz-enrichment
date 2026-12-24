@@ -60,4 +60,23 @@ for q in membership-authz-q user-authz-q billing-authz-q tenant-authz-q tender-a
 done
 
 echo ""
+echo "==> Dependency service resources (org-membership + tender-acl):"
+
+# SNS topics that org-membership publishes to
+aws sns create-topic --name iam-membership-events >/dev/null
+echo "  Topic: iam-membership-events"
+aws sns create-topic --name iam-tenant-events >/dev/null
+echo "  Topic: iam-tenant-events"
+
+# org-membership inbound queues (tenant and billing lifecycle events)
+for q in tenant-orgm-q billing-orgm-q; do
+  provision_queue "$q"
+done
+
+# tender-acl inbound queues (tenant lifecycle and member-removal events)
+for q in tenant-lifecycle-tenderacl-q member-removal-tenderacl-q; do
+  provision_queue "$q"
+done
+
+echo ""
 echo "Floci init complete."

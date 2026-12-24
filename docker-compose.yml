@@ -13,8 +13,8 @@ services:
       METRICS_PORT: "9090"
       GRPC_PORT: "9091"
       VALKEY_URL: valkey:6379
-      ORG_MEMBERSHIP_BASE_URL: http://host.docker.internal:8081
-      TENDER_ACL_BASE_URL: http://host.docker.internal:8086
+      ORG_MEMBERSHIP_BASE_URL: http://org-membership:8080
+      TENDER_ACL_BASE_URL: http://tender-acl:8080
       AWS_REGION: ap-south-1
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
@@ -34,6 +34,10 @@ services:
       valkey:
         condition: service_healthy
       floci:
+        condition: service_healthy
+      org-membership:
+        condition: service_healthy
+      tender-acl:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
@@ -95,13 +99,14 @@ services:
       - floci_data:/app/data
       - ./scripts/init-floci.sh:/etc/floci/init/ready.d/init-floci.sh
     healthcheck:
-      # The compat image's AWS CLI defaults to region us-east-1 regardless
-      # of FLOCI_DEFAULT_REGION — floci treats region as an isolation
-      # boundary, so --region must be explicit here.
-      test: ["CMD", "aws", "--region", "ap-south-1", "sqs", "list-queues"]
+      # Checks for the LAST queue init-floci.sh provisions (member-removal-tenderacl-q)
+      # so depends_on: service_healthy only unblocks after all queues are ready,
+      # not just after floci's HTTP port is up (list-queues would succeed too early).
+      test: ["CMD", "aws", "--region", "ap-south-1", "sqs", "get-queue-url", "--queue-name", "member-removal-tenderacl-q"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
+      start_period: 20s
 
   floci-ui:
     # Web console for floci — browse the five SQS queues at
@@ -128,5 +133,112 @@ services:
       floci:
         condition: service_healthy
 
+  # ── Dependency services (real images) ──────────────────────────────────────
+
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: devpassword
+      POSTGRES_DB: postgres
+    ports:
+      # Host 5537 → container 5432. Offset to avoid conflicts with sibling
+      # IAM repos (iam-org-membership 5533, iam-tender-acl 5536, etc.).
+      - "5537:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  org-membership:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-org-membership:main
+    platform: linux/amd64
+    container_name: authz-dep-org-membership
+    ports:
+      - "8081:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-org-membership
+      OBSERVABILITY_DOMAIN: iam
+      APP_PORT: "8080"
+      METRICS_PORT: "9091"
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/org_membership?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/org_membership?sslmode=disable
+      SYSTEM_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/org_membership?sslmode=disable
+      VALKEY_URL: valkey:6379
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      SNS_TOPIC_MEMBERSHIP_ARN: arn:aws:sns:ap-south-1:000000000000:iam-membership-events
+      SNS_TOPIC_TENANT_ARN: arn:aws:sns:ap-south-1:000000000000:iam-tenant-events
+      SQS_TENANT_ORGM_QUEUE_URL: http://floci:4566/000000000000/tenant-orgm-q
+      SQS_BILLING_ORGM_QUEUE_URL: http://floci:4566/000000000000/billing-orgm-q
+      RUN_MIGRATIONS: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+  tender-acl:
+    image: ghcr.io/bcbp-solutions-fzc-llc/iam-tender-acl:main
+    platform: linux/amd64
+    container_name: authz-dep-tender-acl
+    ports:
+      - "8086:8080"
+    environment:
+      APP_ENV: dev
+      APP_NAME: iam-tender-acl
+      OBSERVABILITY_DOMAIN: iam
+      HTTP_PORT: "8080"
+      METRICS_PORT: "9092"
+      DATABASE_URL: postgres://postgres:devpassword@postgres:5432/tender_acl?sslmode=disable
+      MIGRATION_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/tender_acl?sslmode=disable
+      AUDIT_DRAINER_DATABASE_URL: postgres://postgres:devpassword@postgres:5432/tender_acl?sslmode=disable
+      PG_MAX_CONNS: "10"
+      PG_MIN_CONNS: "0"
+      VALKEY_ADDR: valkey:6379
+      VALKEY_PASSWORD: ""
+      CORE_INTERNAL_BASE_URL: http://org-membership:8080
+      MEMBERSHIP_CHECK_TIMEOUT_MS: "300"
+      AWS_REGION: ap-south-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_ENDPOINT_URL: http://floci:4566
+      SQS_QUEUE_URL: http://floci:4566/000000000000/tenant-lifecycle-tenderacl-q
+      MEMBER_REMOVAL_SQS_QUEUE_URL: http://floci:4566/000000000000/member-removal-tenderacl-q
+      OTEL_EXPORTER_OTLP_ENDPOINT: none
+      LOG_LEVEL: info
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      floci:
+        condition: service_healthy
+      org-membership:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
 volumes:
   floci_data:
+  postgres_data:
