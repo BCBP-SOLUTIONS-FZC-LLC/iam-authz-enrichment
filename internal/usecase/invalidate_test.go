@@ -255,7 +255,7 @@ func TestInvalidator_TenantConverted_EvictsTenantSliceAndRefreshesRealmMap(t *te
 	realmMap := usecase.NewRealmMap(nil, 5*time.Second)
 	inv := usecase.NewInvalidator(cache, realmMap, usecase.NewRestrictedTenderSet(5*time.Second), fixtures.NoopLogger{})
 
-	err := inv.HandleTenantConverted(context.Background(), "tenant-1", usecase.TenantRealmEventPayload{Realm: "realm-1"})
+	err := inv.HandleTenantConverted(context.Background(), "tenant-1", usecase.TenantRealmEventPayload{Issuer: "realm-1"})
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"EvictTenantContext:tenant-1"}, cache.SortedCalls())
@@ -270,7 +270,7 @@ func TestInvalidator_TenantRealmReady_RefreshesRealmMapOnly_NoEviction(t *testin
 	realmMap := usecase.NewRealmMap(nil, 5*time.Second)
 	inv := usecase.NewInvalidator(cache, realmMap, usecase.NewRestrictedTenderSet(5*time.Second), fixtures.NoopLogger{})
 
-	require.NoError(t, inv.HandleTenantRealmReady(context.Background(), "tenant-direct-paid", usecase.TenantRealmEventPayload{Realm: "realm-direct-paid"}))
+	require.NoError(t, inv.HandleTenantRealmReady(context.Background(), "tenant-direct-paid", usecase.TenantRealmEventPayload{Issuer: "realm-direct-paid"}))
 
 	assert.Empty(t, cache.SortedCalls(), "§5: TenantRealmReady must NOT evict ae:ctx")
 	tenant, ok := realmMap.Lookup(context.Background(), "realm-direct-paid")
@@ -341,7 +341,7 @@ func TestInvalidator_TenantConverted_StoreError(t *testing.T) {
 	realmMap.BindStore(cache)
 	inv := usecase.NewInvalidator(cache, realmMap, usecase.NewRestrictedTenderSet(5*time.Second), fixtures.NoopLogger{})
 
-	err := inv.HandleTenantConverted(context.Background(), "tenant-1", usecase.TenantRealmEventPayload{Realm: "realm-1"})
+	err := inv.HandleTenantConverted(context.Background(), "tenant-1", usecase.TenantRealmEventPayload{Issuer: "realm-1"})
 	require.Error(t, err)
 }
 
@@ -353,7 +353,7 @@ func TestInvalidator_TenantRealmReady_StoreError(t *testing.T) {
 	realmMap.BindStore(cache)
 	inv := usecase.NewInvalidator(cache, realmMap, usecase.NewRestrictedTenderSet(5*time.Second), fixtures.NoopLogger{})
 
-	err := inv.HandleTenantRealmReady(context.Background(), "tenant-1", usecase.TenantRealmEventPayload{Realm: "realm-1"})
+	err := inv.HandleTenantRealmReady(context.Background(), "tenant-1", usecase.TenantRealmEventPayload{Issuer: "realm-1"})
 	require.Error(t, err)
 }
 

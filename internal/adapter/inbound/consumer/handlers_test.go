@@ -200,7 +200,7 @@ func TestTenantHandler_UnknownType_NoOp(t *testing.T) {
 	inv := usecase.NewInvalidator(cache, realmMap, usecase.NewRestrictedTenderSet(5*time.Second), fixtures.NoopLogger{})
 	handler := tenantHandler(Deps{Cache: cache, Log: fixtures.NoopLogger{}, Invalidator: inv})
 
-	err := handler(context.Background(), envelope(t, "SomeUnrelatedEvent", "tenant-1", map[string]string{"realm": "realm-1"}))
+	err := handler(context.Background(), envelope(t, "SomeUnrelatedEvent", "tenant-1", map[string]string{"issuer": "realm-1"}))
 
 	require.NoError(t, err)
 	assert.Empty(t, cache.SortedCalls())
@@ -216,7 +216,7 @@ func TestTenantHandler_TenantConverted_EvictsAndRefreshesRealmMap(t *testing.T) 
 	deps := Deps{Cache: cache, Log: fixtures.NoopLogger{}, Invalidator: inv}
 	handler := tenantHandler(deps)
 
-	err := handler(context.Background(), envelope(t, "TenantConverted", "tenant-1", map[string]string{"realm": "realm-1"}))
+	err := handler(context.Background(), envelope(t, "TenantConverted", "tenant-1", map[string]string{"issuer": "realm-1"}))
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"EvictTenantContext:tenant-1"}, cache.SortedCalls())
@@ -233,7 +233,7 @@ func TestTenantHandler_TenantRealmReady_NoEviction(t *testing.T) {
 	deps := Deps{Cache: cache, Log: fixtures.NoopLogger{}, Invalidator: inv}
 	handler := tenantHandler(deps)
 
-	err := handler(context.Background(), envelope(t, "TenantRealmReady", "tenant-direct-paid", map[string]string{"realm": "realm-direct-paid"}))
+	err := handler(context.Background(), envelope(t, "TenantRealmReady", "tenant-direct-paid", map[string]string{"issuer": "realm-direct-paid"}))
 
 	require.NoError(t, err)
 	assert.Empty(t, cache.SortedCalls())

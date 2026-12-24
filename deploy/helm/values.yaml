@@ -113,7 +113,7 @@ env:
   # be set outside APP_ENV=dev. Both empty causes a startup failure: every request
   # would return DENY_MALFORMED_IDENTITY with no visible error to callers.
   #   SHARED_REALM_ISSUER  — Keycloak issuer URL for the shared trial realm.
-  #   REALM_TENANT_MAP_SEED — startup-only JSON {"realm": "tenant_id"} seed for
+  #   REALM_TENANT_MAP_SEED — startup-only JSON {"<issuer URL>": "tenant_id"} seed for
   #                           dedicated realms; kept fresh at runtime by the
   #                           tenant-authz-q consumer. Leave "{}" unless bootstrapping.
   SHARED_REALM_ISSUER: ""
