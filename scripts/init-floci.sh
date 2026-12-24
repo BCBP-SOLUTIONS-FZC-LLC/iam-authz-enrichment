@@ -60,4 +60,42 @@ for q in membership-authz-q user-authz-q billing-authz-q tenant-authz-q tender-a
 done
 
 echo ""
+echo "==> Dependency service resources (org-membership + tender-acl):"
+
+# SNS topics that org-membership publishes to
+aws sns create-topic --name iam-membership-events >/dev/null
+echo "  Topic: iam-membership-events"
+aws sns create-topic --name iam-tenant-events >/dev/null
+echo "  Topic: iam-tenant-events"
+
+# org-membership inbound queues (tenant and billing lifecycle events)
+for q in tenant-orgm-q billing-orgm-q; do
+  provision_queue "$q"
+done
+
+# tender-acl inbound queues (tenant lifecycle and member-removal events)
+for q in tenant-lifecycle-tenderacl-q member-removal-tenderacl-q; do
+  provision_queue "$q"
+done
+
+echo ""
+echo "==> Tender Service SNS topic + tender-authz-q subscription:"
+
+# SNS topic tender-service publishes to (tender.events logical name)
+TENDER_TOPIC_ARN=$(aws sns create-topic --name tender-events --output text --query TopicArn)
+echo "  Topic: $TENDER_TOPIC_ARN"
+
+# Subscribe tender-authz-q to tender-events with the two-type filter policy
+# (EventType IN [TenderRestricted, TenderAccessGranted]) — mirrors the SNS
+# bindings block in api/asyncapi.yaml and the production Terraform filter.
+TENDER_AUTHZ_Q_ARN=$(queue_arn "tender-authz-q")
+aws sns subscribe \
+  --topic-arn "$TENDER_TOPIC_ARN" \
+  --protocol sqs \
+  --notification-endpoint "$TENDER_AUTHZ_Q_ARN" \
+  --attributes '{"FilterPolicy":"{\"type\":[\"TenderRestricted\",\"TenderAccessGranted\"]}","FilterPolicyScope":"MessageAttributes"}' \
+  >/dev/null
+echo "  Subscription: tender-events -> tender-authz-q (filter: TenderRestricted, TenderAccessGranted)"
+
+echo ""
 echo "Floci init complete."

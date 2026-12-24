@@ -48,7 +48,7 @@ make database-lint   # enforce all DB connections/config/ops pass through platfo
 make events-lint     # enforce all SQS events/outbox/dedup pass through platform-events only (.github/scripts/check-events-routing.sh)
 make image-pin-lint  # Dockerfile golang:<ver>-alpine tag (and .docker-digests) must match go.mod's go directive
 make ci              # tidy + fmt-check + vet + lint + arch-lint + observability/database/events/image-pin lints + metrics-check + test-ci + build (mirrors CI; OWASP dependency-check runs only in GitHub CI via validate-dependencies.yml — needs NVD_API_KEY)
-make docker-up / docker-down   # Valkey + floci (SQS) + floci-ui only — app itself usually runs via `make run`
+make docker-up / docker-down   # Valkey + floci (SQS) + floci-ui + org-membership + tender-acl + postgres — app itself runs via `make run`
 make install-hooks   # re-sync .githooks/pre-commit + pre-push → .git/hooks
 make load-test       # manual 500 RPS harness (not in CI)
 make pin-base-images / make clean

@@ -78,8 +78,11 @@ type membershipFixture struct {
 // rule) — a mock bug that looks exactly like a real denial, caught by this
 // suite's own TestTenderACLOverlay_FullFlow before this fix.
 type tenderACLFixture struct {
-	HasAccess   bool      `json:"has_access"`
-	AccessLevel string    `json:"access_level"`
+	HasAccess bool `json:"has_access"`
+	// AccessLevel mirrors iam-tender-acl's *string omitempty wire shape: nil
+	// is omitted from JSON (matching a real no-grant response), non-nil is
+	// sent as a string value.
+	AccessLevel *string   `json:"access_level,omitempty"`
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
@@ -200,3 +203,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+// strPtr returns a pointer to s. Used to build tenderACLFixture.AccessLevel
+// inline without a temporary variable.
+func strPtr(s string) *string { return &s }

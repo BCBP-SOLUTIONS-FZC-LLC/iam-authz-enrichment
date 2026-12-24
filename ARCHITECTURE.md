@@ -304,7 +304,7 @@ flowchart TD
     subgraph invalidate["Event-driven eviction (§5) — always single-key or tenant-scoped-slice"]
         i1["DepartmentMembership* / TenantRole* → DEL ae:ctx + DEL ae:neg"]
         i1b["MembershipRevoked (§16 AE-20, whole-membership removal) →\nDEL ae:ctx + DEL ae:neg + best-effort SCAN-DEL ae:tender_acl:*:{user}"]
-        i2["UserUpdated(email) / UserAvailabilityChanged → DEL ae:ctx + DEL ae:neg"]
+        i2["UserUpdated(email or status) / UserAvailabilityChanged → DEL ae:ctx + DEL ae:neg"]
         i3["UserDeleted → DEL ae:ctx + DEL ae:neg + best-effort SCAN-DEL ae:tender_acl:*:{user}"]
         i4["TenantPlanChanged / *SubscriptionCancelled / *Reactivated → DEL ae:tenant ONLY"]
         i5["TenantSettingChanged → DEL ae:tenant ONLY (CD-37)"]
@@ -356,7 +356,7 @@ sequenceDiagram
     else first delivery of this event ID
         Cache -->> Dedup: true
         Dedup ->> Handler: handler(ctx, envelope)
-        Handler ->> Handler: filter by event.Type<br/>e.g. UserUpdated only if 'email' is in changed_fields
+        Handler ->> Handler: filter by event.Type<br/>e.g. UserUpdated only if 'email' or 'status' is in changed_fields
 
         alt event type not relevant to this queue
             Handler -->> Dedup: nil (no-op)

@@ -564,6 +564,37 @@ func TestGetMemberships_SiblingWireShape_ObjectsPlusFlatFallback(t *testing.T) {
 	assert.Equal(t, "standard", tenantCtx.ResidencyMode)
 }
 
+// AUTH-9 / AE-56: an automation service account returns is_automation_principal:true
+// with an empty status. GetMemberships must return ErrNotFound (fail closed →
+// DENY_UNRESOLVABLE_SUBJECT) rather than silently falling through to the
+// "status is not active" branch with an opaque error message.
+func TestGetMemberships_AutomationPrincipal_ReturnsErrNotFound(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"status": "",
+			"is_automation_principal": true,
+			"roles": [],
+			"departments": [],
+			"plan": "",
+			"feature_flags": [],
+			"subscription_status": "",
+			"read_only": false,
+			"mfa_freshness_seconds": 0
+		}`))
+	}))
+	defer srv.Close()
+
+	client := orgmembership.New(srv.URL, time.Second, srv.URL, time.Second)
+	_, _, err := client.GetMemberships(context.Background(), "tenant-1", "user-1")
+
+	assert.ErrorIs(t, err, domain.ErrNotFound,
+		"automation principal must be denied via ErrNotFound (→ DENY_UNRESOLVABLE_SUBJECT), AE-56")
+	assert.NotErrorIs(t, err, domain.ErrMemberSuspended,
+		"automation principal must not be misclassified as a suspended member")
+}
+
 func TestGetMemberships_404_ReturnsErrNotFound(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -893,9 +924,11 @@ func TestGetBatchTenderACL_HappyPath(t *testing.T) {
 		gotContentType = r.Header.Get("Content-Type")
 		gotBody, _ = io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "application/json")
+		// Real iam-tender-acl sends access_level omitempty — absent for no-grant,
+		// present for has_access:true. expires_at uses RFC3339Nano format.
 		_, _ = w.Write([]byte(`{"results":[
-			{"tender_id":"t1","user_id":"u1","has_access":true,"access_level":"approve","expires_at":"2026-12-31T00:00:00Z"},
-			{"tender_id":"t2","user_id":"u1","has_access":false,"access_level":"","expires_at":""}
+			{"tender_id":"t1","user_id":"u1","has_access":true,"access_level":"approve","expires_at":"2026-12-31T00:00:00.123456789Z"},
+			{"tender_id":"t2","user_id":"u1","has_access":false,"expires_at":""}
 		]}`))
 	}))
 	defer srv.Close()
@@ -914,10 +947,13 @@ func TestGetBatchTenderACL_HappyPath(t *testing.T) {
 
 	require.Len(t, results, 2)
 	assert.True(t, results[0].HasAccess)
-	assert.Equal(t, "approve", results[0].AccessLevel)
+	require.NotNil(t, results[0].AccessLevel, "access_level must be non-nil for a has_access:true result")
+	assert.Equal(t, "approve", *results[0].AccessLevel)
 	assert.Equal(t, 2026, results[0].ExpiresAt.Year())
+	assert.Equal(t, 123456789, results[0].ExpiresAt.Nanosecond(), "RFC3339Nano sub-second precision must be preserved")
 
 	assert.False(t, results[1].HasAccess)
+	assert.Nil(t, results[1].AccessLevel, "access_level must be nil when field is absent on the wire (has_access:false)")
 	assert.True(t, results[1].ExpiresAt.IsZero(), "empty expires_at in batch result must be zero time")
 }
 

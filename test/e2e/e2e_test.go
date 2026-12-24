@@ -261,7 +261,7 @@ func TestTenderACLOverlay_FullFlow(t *testing.T) {
 	// not just that Deny happened to be the answer already).
 	const restrictedTender = "tender-e2e-restricted"
 	org.setTenderACL(tenant, restrictedTender, "insufficient-user", tenderACLFixture{HasAccess: false})
-	org.setTenderACL(tenant, restrictedTender, "sufficient-user", tenderACLFixture{HasAccess: true, AccessLevel: "approve"})
+	org.setTenderACL(tenant, restrictedTender, "sufficient-user", tenderACLFixture{HasAccess: true, AccessLevel: strPtr("approve")})
 
 	insufficientReq := buildCheckRequest(t, "insufficient-user", tenant, 0, "GET", "/api/v1/tenders/"+restrictedTender, ext)
 	preRestrict := doCheck(t, insufficientReq)
