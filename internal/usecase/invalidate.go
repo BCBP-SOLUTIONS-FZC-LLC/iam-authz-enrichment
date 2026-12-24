@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -214,14 +215,30 @@ func (inv *Invalidator) HandleTenantOffboarded(ctx context.Context, tenant strin
 
 // TenantRealmEventPayload is tenant-authz-q's decoded payload.
 type TenantRealmEventPayload struct {
-	Realm string `json:"realm"`
+	// Issuer is the realm's "iss" claim value, which ResolveTenant looks up
+	// (§16 AE-57). The bare realm name in the same event is not usable here.
+	Issuer string `json:"issuer"`
+}
+
+// errNoIssuer fails a realm event that cannot be mapped, so it reaches the
+// DLQ instead of leaving the tenant unresolvable without a signal.
+var errNoIssuer = errors.New("realm event has no issuer")
+
+func (inv *Invalidator) setRealm(ctx context.Context, tenant string, p TenantRealmEventPayload) error {
+	if p.Issuer == "" {
+		return errNoIssuer
+	}
+	if err := inv.realmMap.Set(ctx, p.Issuer, tenant); err != nil {
+		return fmt.Errorf("persist realm map: %w", err)
+	}
+	return nil
 }
 
 // HandleTenantConverted: realm strategy changed, everything's stale — evict
 // the tenant-scoped slice AND refresh the realm map.
 func (inv *Invalidator) HandleTenantConverted(ctx context.Context, tenant string, p TenantRealmEventPayload) error {
-	if err := inv.realmMap.Set(ctx, p.Realm, tenant); err != nil {
-		return fmt.Errorf("persist realm map: %w", err)
+	if err := inv.setRealm(ctx, tenant, p); err != nil {
+		return err
 	}
 	return inv.cache.EvictTenantContext(ctx, tenant)
 }
@@ -233,10 +250,7 @@ func (inv *Invalidator) HandleTenantConverted(ctx context.Context, tenant string
 // omitting it leaves this handler dead and breaks any future RP path that may
 // emit TenantRealmReady independently of TenantConverted.
 func (inv *Invalidator) HandleTenantRealmReady(ctx context.Context, tenant string, p TenantRealmEventPayload) error {
-	if err := inv.realmMap.Set(ctx, p.Realm, tenant); err != nil {
-		return fmt.Errorf("persist realm map: %w", err)
-	}
-	return nil
+	return inv.setRealm(ctx, tenant, p)
 }
 
 // TenderRestrictedPayload is tender-authz-q's decoded payload.

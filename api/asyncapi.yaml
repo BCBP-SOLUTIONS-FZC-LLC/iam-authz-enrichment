@@ -160,7 +160,7 @@ info:
         new value, and injects the updated x-residency-mode header.
     TenantConverted:
       on_receipt:
-        - "Update the in-process realm→tenant map (realm from payload → this event's tenant_id)"
+        - "Update the in-process realm→tenant map (issuer from payload → this event's tenant_id)"
         - "Evict ae:tenant:{tenant}"
       publishes_events: false
       note: >-
@@ -169,7 +169,7 @@ info:
         future JWT `iss`-based tenant resolution (LLD §8.3).
     TenantRealmReady:
       on_receipt:
-        - "Update the in-process realm→tenant map (realm from payload → this event's tenant_id) — NO cache eviction"
+        - "Update the in-process realm→tenant map (issuer from payload → this event's tenant_id) — NO cache eviction"
       publishes_events: false
       note: >-
         Wiring this (not just TenantConverted) matters because both events
@@ -1000,7 +1000,8 @@ components:
             tenant_id: "a0f2a3c4-1111-4a2b-9c3d-000000000000"
             time: "2026-08-26T04:00:00Z"
             data:
-              realm: "acme-corp"
+              realm: "tenant-acme"
+              issuer: "https://auth.bcbpsolutions.com/realms/tenant-acme"
               suspended_at: "2026-08-26T04:00:00Z"
               source: "operator"
       x-consumer-schema-dependency:
@@ -1031,7 +1032,8 @@ components:
             tenant_id: "a0f2a3c4-1111-4a2b-9c3d-000000000000"
             time: "2026-08-26T04:05:00Z"
             data:
-              realm: "acme-corp"
+              realm: "tenant-acme"
+              issuer: "https://auth.bcbpsolutions.com/realms/tenant-acme"
               source: "operator"
       x-consumer-schema-dependency:
         # Confirmed against Realm Provisioner's api/asyncapi.yaml
@@ -1063,7 +1065,8 @@ components:
             tenant_id: "a0f2a3c4-1111-4a2b-9c3d-000000000000"
             time: "2026-08-26T04:10:00Z"
             data:
-              realm: "acme-corp"
+              realm: "tenant-acme"
+              issuer: "https://auth.bcbpsolutions.com/realms/tenant-acme"
               export_s3_key: "exports/acme-corp/2026-08-26.zip"
               offboarded_at: "2026-08-26T04:10:00Z"
       x-consumer-schema-dependency:
@@ -1150,17 +1153,18 @@ components:
             tenant_id: "a0f2a3c4-1111-4a2b-9c3d-000000000000"
             time: "2026-08-26T03:27:00Z"
             data:
-              realm: "acme-corp"
+              realm: "tenant-acme"
+              issuer: "https://auth.bcbpsolutions.com/realms/tenant-acme"
       x-consumer-schema-dependency:
         # Confirmed against Realm Provisioner's own api/asyncapi.yaml
-        # (TenantConvertedPayload: realm: {type: string}) — this field's
-        # name and type match exactly. Only `realm` is listed here since
+        # (TenantConvertedPayload: issuer: {type: string}) — this field's
+        # name and type match exactly. Only `issuer` is listed here since
         # it's the only field usecase.TenantRealmEventPayload/
         # HandleTenantConverted actually decodes; that payload also
         # carries tenant_id/plan/users_migrated/direct_signup/
         # billing_subscription_id, all ignored by this service.
         depends-on-shape:
-          realm: "string — the dedicated realm identifier, used as the JWT iss claim for tenant resolution (LLD §8.3)"
+          issuer: "string — the realm's token issuer URL, matched against the JWT iss claim (LLD §8.3)"
         producer-lifecycle-status: stable
 
     TenantRealmReady:
@@ -1181,14 +1185,15 @@ components:
             tenant_id: "a0f2a3c4-1111-4a2b-9c3d-000000000000"
             time: "2026-08-26T03:28:00Z"
             data:
-              realm: "acme-corp"
+              realm: "tenant-acme"
+              issuer: "https://auth.bcbpsolutions.com/realms/tenant-acme"
       x-consumer-schema-dependency:
         # Confirmed against Realm Provisioner's own api/asyncapi.yaml
         # (TenantRealmReadyPayload: realm: {type: string}) — matches
         # exactly. That payload also carries tenant_id/keycloak_shard/
         # oidc_clients, all ignored by this service.
         depends-on-shape:
-          realm: "string — the dedicated realm identifier, used as the JWT iss claim for tenant resolution (LLD §8.3)"
+          issuer: "string — the realm's token issuer URL, matched against the JWT iss claim (LLD §8.3)"
         producer-lifecycle-status: stable
 
     TenantSettingChanged:
@@ -1541,14 +1546,15 @@ components:
       type: object
       additionalProperties: true
       required:
-        - realm
+        - issuer
       properties:
-        realm:
+        issuer:
           type: string
           description: >-
-            The dedicated realm identifier. Used as the key in this
-            service's in-process realm→tenant map, matched against a JWT's
-            iss claim during tenant resolution (LLD §8.3).
+            The dedicated realm's token issuer URL, identical to the iss claim
+            of its JWTs. Used as the key in this service's realm→tenant map
+            (LLD §8.3, §16 AE-57). An event without it fails and is retried
+            into the DLQ. The event's realm name is not used.
 
     TenderRestrictedPayload:
       type: object

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed (2026-12-25 — dedicated-realm tenant resolution, LLD rev 1.61)
+
+- **Paid tenants could not be resolved (AE-57).** The realm map was keyed by the bare realm name from `TenantConverted`/`TenantRealmReady` but looked up by the JWT `iss` URL. It is now keyed on the events' new `issuer` field; an event without it fails to the DLQ. Needs Realm Provisioner LLD rev 1.67. `REALM_TENANT_MAP_SEED` keys are issuer URLs.
+
 ### Changed (2026-12-24 — cross-service compat pass: iam-org-membership / iam-tender-acl / iam-user-profile / iam-realm-provisioner, LLD rev 1.60)
 
 - **AUTH-9 automation-principal guard, AE-56 (iam-org-membership compat).** `membershipsResponse` gains `IsAutomationPrincipal bool json:"is_automation_principal,omitempty"`; `GetMemberships` returns `ErrNotFound` immediately when true — outcome (DENY_UNRESOLVABLE_SUBJECT) unchanged, error now identifiable in logs. Test: `TestGetMemberships_AutomationPrincipal_ReturnsErrNotFound`.

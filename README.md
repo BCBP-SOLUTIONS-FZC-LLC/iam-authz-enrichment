@@ -251,8 +251,8 @@ The full machine-readable contract is [`api/asyncapi.yaml`](api/asyncapi.yaml) �
 
 | Event type | Consumed field(s) | Effect |
 |---|---|---|
-| `TenantConverted` | `realm` | Update the realm→tenant map, **plus** evict `ae:tenant:{tenant}` (the realm strategy changed) |
-| `TenantRealmReady` | `realm` | Update the realm→tenant map only — **no** cache eviction |
+| `TenantConverted` | `issuer` | Update the realm→tenant map, **plus** evict `ae:tenant:{tenant}` (the realm strategy changed) |
+| `TenantRealmReady` | `issuer` | Update the realm→tenant map only — **no** cache eviction |
 | `TenantSettingChanged` | _(envelope `tenant_id` only)_ | Evict `ae:tenant:{tenant}` — CD-37/LLD §16 AE-40: a tenant owner changed a setting (e.g. `residency_mode`) |
 | `TenantSuspended` | _(envelope `tenant_id` only)_ | Evict `ae:tenant:{tenant}` — operator suspension (RP-14); no billing event covers this path (AE-RP-GAP-002) |
 | `TenantReactivated` (operator-sourced) | _(envelope `tenant_id` only)_ | Evict `ae:tenant:{tenant}` — operator reactivation (RP-10, source=operator); distinct from billing-authz-q's `TenantReactivated` (AE-RP-GAP-003) |
@@ -656,7 +656,7 @@ See [`.env-example`](.env-example) for the full annotated list. Key ones:
 | `GOMEMLIMIT` | _(unset)_ (Helm: `230MiB`) | Go runtime soft heap limit, ~90% of the container memory limit |
 | `TENDER_ACL_BASE_URL` / `TENDER_ACL_TIMEOUT` | `http://localhost:8086` / `30ms` | TAC-4 (formerly I-12) against iam-tender-acl, ADR-0007 Wave 3 Phase 4 — sized against that service's own 5ms-hit/20ms-miss SLO, not reused from `ORG_MEMBERSHIP_TIMEOUT` |
 | `SHARED_REALM_ISSUER` | _(empty)_ | Keycloak issuer for the shared trial realm. **At least one of `SHARED_REALM_ISSUER` or `REALM_TENANT_MAP_SEED` must be set outside `APP_ENV=dev`** — both empty causes a startup failure (every request would silently return `DENY_MALFORMED_IDENTITY`) |
-| `REALM_TENANT_MAP_SEED` | `{}` | Startup-only JSON seed for dedicated realms; kept fresh at runtime by events, never re-read |
+| `REALM_TENANT_MAP_SEED` | `{}` | Startup-only JSON seed for dedicated realms, `{"<issuer URL>": "<tenant_id>"}`; kept fresh at runtime by events, never re-read |
 | `JWT_METADATA_NAMESPACE` / `JWT_PAYLOAD_KEY` | `envoy.filters.http.jwt_authn` / `trial` | Must match the Envoy `jwt_authn` filter config |
 | `OPERATOR_REALM_ISSUER` | _(empty → operator path off)_ | CD-52 (LLD §8.9): the platform realm's issuer. Its tokens are allowed only on `/api/v1/operator/*` with the `platform_operator` realm role, and get `x-tenant-roles` = all platform-realm roles comma-joined (e.g. `platform_operator,pci_owner_reviewer` — the gate requires `platform_operator` but all roles are forwarded, A-10/BL-OQ-26), `x-user-id` = the operator, `x-tenant-id` = the path tenant (or the nil UUID). Must differ from `SHARED_REALM_ISSUER` and every dedicated realm — `config.Load()` fails otherwise |
 | `JWT_OPERATOR_PAYLOAD_KEY` | _(empty → same as `JWT_PAYLOAD_KEY`)_ | The operator `jwt_authn` provider's payload key, when the gateway writes it under its own key |
