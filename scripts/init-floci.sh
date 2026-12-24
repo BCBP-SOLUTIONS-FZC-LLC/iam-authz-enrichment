@@ -79,4 +79,23 @@ for q in tenant-lifecycle-tenderacl-q member-removal-tenderacl-q; do
 done
 
 echo ""
+echo "==> Tender Service SNS topic + tender-authz-q subscription:"
+
+# SNS topic tender-service publishes to (tender.events logical name)
+TENDER_TOPIC_ARN=$(aws sns create-topic --name tender-events --output text --query TopicArn)
+echo "  Topic: $TENDER_TOPIC_ARN"
+
+# Subscribe tender-authz-q to tender-events with the two-type filter policy
+# (EventType IN [TenderRestricted, TenderAccessGranted]) — mirrors the SNS
+# bindings block in api/asyncapi.yaml and the production Terraform filter.
+TENDER_AUTHZ_Q_ARN=$(queue_arn "tender-authz-q")
+aws sns subscribe \
+  --topic-arn "$TENDER_TOPIC_ARN" \
+  --protocol sqs \
+  --notification-endpoint "$TENDER_AUTHZ_Q_ARN" \
+  --attributes '{"FilterPolicy":"{\"type\":[\"TenderRestricted\",\"TenderAccessGranted\"]}","FilterPolicyScope":"MessageAttributes"}' \
+  >/dev/null
+echo "  Subscription: tender-events -> tender-authz-q (filter: TenderRestricted, TenderAccessGranted)"
+
+echo ""
 echo "Floci init complete."
